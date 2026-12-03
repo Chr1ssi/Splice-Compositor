@@ -374,6 +374,11 @@ impl State {
             let under = self.window_at(self.pointer_location).map(|(w, _)| w);
             if let Some(window) = under.filter(|_| self.layer_focus.is_none() && !locked) {
                 self.space.raise_element(&window, true);
+                // Overlays stay in front of the window the click raised.
+                let overlays: Vec<_> = self.desktop.windows.iter().filter(|m| m.overlay).map(|m| m.window.clone()).collect();
+                for overlay in &overlays {
+                    self.space.raise_element(overlay, false);
+                }
                 if let Some(id) = self.desktop.windows.iter().find(|m| m.window == window).map(|m| m.id) {
                     self.focus_window(id);
                 }

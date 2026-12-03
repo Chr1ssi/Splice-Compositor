@@ -17,6 +17,9 @@ pub struct Rule {
     pub fullscreen: Option<bool>,
     /// Float on every workspace of its monitor (picture in picture).
     pub sticky: Option<bool>,
+    /// Cover its whole monitor in front of the other windows, on every workspace, without border,
+    /// shadow or dimming (desktop pets and other see-through overlays).
+    pub overlay: Option<bool>,
     /// Window opacity (0.1 to 1.0) in place of `effects.window_opacity`, see `[effects]`.
     pub opacity: Option<f32>,
     /// Treat the window as video (`true`: no transparency) or not even if it looks like one (`false`).
@@ -41,6 +44,7 @@ pub struct Placement {
     pub floating: bool,
     pub fullscreen: Option<bool>,
     pub sticky: bool,
+    pub overlay: bool,
 }
 
 impl Rule {
@@ -58,12 +62,13 @@ impl Rule {
             && self.floating.is_none()
             && self.fullscreen.is_none()
             && self.sticky.is_none()
+            && self.overlay.is_none()
             && self.opacity.is_none()
             && self.video.is_none()
             && self.block_from_capture.is_none()
         {
             return Err(
-                "at least one action (workspace, output, floating, fullscreen, sticky, opacity, video or block_from_capture) is required"
+                "at least one action (workspace, output, floating, fullscreen, sticky, overlay, opacity, video or block_from_capture) is required"
                     .into(),
             );
         }
@@ -138,6 +143,9 @@ pub fn resolve(rules: &[Rule], window: Subject, float_dialogs: bool) -> Placemen
         }
         if let Some(sticky) = rule.sticky {
             placement.sticky = sticky;
+        }
+        if let Some(overlay) = rule.overlay {
+            placement.overlay = overlay;
         }
     }
     placement
@@ -278,5 +286,12 @@ mod tests {
             resolve(&config.rules, app(Some("steam_app_570"), false), false),
             Placement { output: Some("DP-3".into()), fullscreen: Some(true), ..Placement::default() }
         );
+    }
+
+    #[test]
+    fn overlay_counts_as_an_action() {
+        let config = Config::parse("[[rules]]\napp_id = 'BongoCat.x86_64'\noverlay = true").unwrap();
+        assert!(resolve(&config.rules, app(Some("BongoCat.x86_64"), false), false).overlay);
+        assert!(!resolve(&config.rules, app(Some("other"), false), false).overlay);
     }
 }

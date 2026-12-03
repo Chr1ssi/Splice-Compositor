@@ -13,6 +13,8 @@ pub struct WindowInfo<Id> {
     pub floating_rect: Option<Rect>,
     /// Transient parent (dialogs), used to keep the parent's column visible.
     pub parent: Option<Id>,
+    /// Covers the whole output in front of the tiled and floating windows, never fullscreen.
+    pub overlay: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,7 +53,7 @@ pub fn arrange<Id: Clone + Eq>(
     let info = |id: &Id| windows.iter().find(|w| &w.id == id);
     let in_workspace: Vec<&WindowInfo<Id>> = workspace.windows.iter().filter_map(info).collect();
     // Fullscreen windows keep their column so the layout underneath is preserved.
-    let all_tiled: Vec<&WindowInfo<Id>> = in_workspace.iter().copied().filter(|w| !w.floating).collect();
+    let all_tiled: Vec<&WindowInfo<Id>> = in_workspace.iter().copied().filter(|w| !w.floating && !w.overlay).collect();
 
     // Keep a focused dialog's tiled ancestor visible behind it.
     let mut scroll_focus = workspace.focused.clone();
@@ -79,12 +81,17 @@ pub fn arrange<Id: Clone + Eq>(
         placements.push(Placement { id: window.id.clone(), content, border, fullscreen: false, floating_rect: None });
     }
 
-    for window in in_workspace.iter().filter(|w| w.floating && !w.fullscreen) {
+    for window in in_workspace.iter().filter(|w| w.floating && !w.fullscreen && !w.overlay) {
         placements.push(place_floating(window, work_area, appearance));
     }
 
+    // Below fullscreen windows, so a fullscreen game keeps direct scanout.
+    for window in in_workspace.iter().filter(|w| w.overlay) {
+        placements.push(Placement { id: window.id.clone(), content: output_area, border: 0, fullscreen: false, floating_rect: None });
+    }
+
     // Only the workspace's focused window may be fullscreen; others keep their normal place.
-    for window in in_workspace.iter().filter(|w| w.fullscreen) {
+    for window in in_workspace.iter().filter(|w| w.fullscreen && !w.overlay) {
         let shown = workspace.focused.as_ref() == Some(&window.id);
         if shown {
             placements.push(Placement {
@@ -104,7 +111,7 @@ mod tests {
     use super::*;
 
     fn info(id: u32) -> WindowInfo<u32> {
-        WindowInfo { id, floating: false, fullscreen: false, tiled_width: None, floating_rect: None, parent: None }
+        WindowInfo { id, floating: false, fullscreen: false, tiled_width: None, floating_rect: None, parent: None, overlay: false }
     }
 
     fn plain() -> Appearance {
@@ -147,6 +154,24 @@ mod tests {
         assert_eq!(p.last().unwrap().content, AREA);
         assert!(p.last().unwrap().fullscreen);
         assert_eq!(p.len(), 2);
+    }
+
+    #[test]
+    fn overlay_covers_the_output_unfocused_without_column_or_border() {
+        let usable = Rect { x: 0, y: 30, width: 1920, height: 1050 };
+        let appearance = Appearance { border_width: 2, ..plain() };
+        let mut ws = workspace(&[1, 2, 3, 4], 1);
+        let (mut floating, mut overlay, mut fs) = (info(2), info(3), info(4));
+        floating.floating = true;
+        // Asks for fullscreen and has no focus: still the overlay.
+        (overlay.overlay, overlay.fullscreen) = (true, true);
+        fs.fullscreen = true;
+        ws.focused = Some(4);
+        let p = arrange(&mut ws, &[info(1), floating, overlay, fs], usable, AREA, &appearance);
+        let ids: Vec<_> = p.iter().map(|p| p.id).collect();
+        assert_eq!(ids, [1, 2, 3, 4], "tile, floating, overlay, fullscreen (paint order)");
+        assert_eq!((p[2].content, p[2].border, p[2].fullscreen), (AREA, 0, false));
+        assert_eq!(ws.scroll, 0, "the overlay takes no column");
     }
 
     #[test]

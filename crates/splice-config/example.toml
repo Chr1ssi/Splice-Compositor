@@ -218,6 +218,12 @@
 #sticky = true      # schwebt auf allen Workspaces seines Monitors
 #
 #[[rules]]
+#app_id = "BongoCat.x86_64"
+#output = "DP-3"
+#overlay = true     # ganzer Monitor, vor allen Fenstern (unter Vollbild), auf allen Workspaces,
+#                   # ohne Rahmen, Schatten und Abdunkeln: für durchsichtige Overlays wie Desktop-Haustiere
+#
+#[[rules]]
 #title = "*Bitwarden*"
 #floating = true
 #block_from_capture = true  # in Screenshots, Aufnahmen und Streams eine schwarze Fläche

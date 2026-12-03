@@ -44,6 +44,8 @@ pub struct Managed {
     pub dialog: bool,
     /// Floats on every workspace of its monitor: `refresh` brings it onto the shown one.
     pub sticky: bool,
+    /// Covers its monitor in front of the other windows (`overlay` rule).
+    pub overlay: bool,
     /// The black area standing in for the window in captures, if a rule keeps it out of them.
     pub capture_blank: smithay::backend::renderer::element::Id,
     /// The window in `ext-foreign-toplevel-list`, which capture sources refer to.
@@ -143,6 +145,7 @@ impl Managed {
             tiled_width: self.tiled_width,
             floating_rect: self.floating_rect,
             parent: self.parent,
+            overlay: self.overlay,
         }
     }
 }
@@ -265,6 +268,7 @@ impl State {
             title: None,
             dialog: false,
             sticky: false,
+            overlay: false,
             capture_blank: smithay::backend::renderer::element::Id::new(),
             foreign: None,
             commits: 0,
@@ -452,9 +456,10 @@ impl State {
         }
         if let Some(m) = d.get_mut(id) {
             m.placed = true;
-            // Sticky windows float: a column cannot be on every workspace.
-            m.floating = placement.floating || x11_float || placement.sticky;
-            m.sticky = placement.sticky;
+            // Sticky windows float: a column cannot be on every workspace. Overlays are on every one.
+            m.floating = placement.floating || x11_float || placement.sticky || placement.overlay;
+            m.sticky = placement.sticky || placement.overlay;
+            m.overlay = placement.overlay;
             m.parent = parent;
             m.app_id = app_id;
             m.title = title;
@@ -466,6 +471,7 @@ impl State {
             if let Some(fullscreen) = placement.fullscreen {
                 m.fullscreen = fullscreen;
             }
+            m.fullscreen &= !m.overlay;
         }
     }
 
@@ -924,7 +930,7 @@ impl State {
         let visible_area = Rectangle::<i32, Physical>::from_size(geo.size.to_physical_precise_round(scale));
         let mut elements = Vec::new();
         for (m, monitor) in self.desktop.windows.iter_mut().zip(monitors).rev() {
-            if monitor != Some(this_monitor) || m.fullscreen {
+            if monitor != Some(this_monitor) || m.fullscreen || m.overlay {
                 continue;
             }
             let Some((frame, b)) = m.frame else { continue };
@@ -1079,6 +1085,10 @@ impl State {
     }
 
     pub fn set_fullscreen(&mut self, id: WindowId, fullscreen: bool) {
+        // An overlay covers its monitor already; as fullscreen it would vanish whenever it lost the focus.
+        if self.desktop.get(id).is_some_and(|m| m.overlay) {
+            return;
+        }
         if let Some(m) = self.desktop.get_mut(id) {
             m.fullscreen = fullscreen;
         }

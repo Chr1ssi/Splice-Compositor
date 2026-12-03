@@ -249,7 +249,7 @@ impl State {
             }
             let start = bucket.len();
             if owner.is_some() {
-                let rounded = managed.is_some_and(|m| !m.fullscreen) && self.config.effects.corner_radius > 0;
+                let rounded = managed.is_some_and(|m| !m.fullscreen && !m.overlay) && self.config.effects.corner_radius > 0;
                 // The toplevel's own surface and its subsurfaces (Firefox draws its content into one), not its popups.
                 let mut tree = Vec::new();
                 if let Some(surface) = window.wl_surface() {
@@ -320,9 +320,10 @@ impl State {
         elements
     }
 
-    /// Opacity of a window from its rule (or the default) and focus (1.0 in fullscreen and for video).
+    /// Opacity of a window from its rule (or the default) and focus (1.0 in fullscreen, for overlays and
+    /// for video).
     pub fn window_opacity(&self, m: &crate::desktop::Managed) -> f32 {
-        if m.fullscreen {
+        if m.fullscreen || m.overlay {
             return 1.0;
         }
         let effects = &self.config.effects;
