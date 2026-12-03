@@ -3,6 +3,7 @@ use smithay::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent, InputTime, KeyState, KeyboardKeyEvent,
         PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
     },
+    backend::renderer::utils::RendererSurfaceStateUserData,
     backend::session::Session,
     desktop::WindowSurfaceType,
     input::{
@@ -11,10 +12,10 @@ use smithay::{
     },
     output::Output,
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point, SERIAL_COUNTER},
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER},
     wayland::shell::wlr_layer::Layer,
     wayland::{
-        compositor::RegionAttributes,
+        compositor::{RegionAttributes, SurfaceAttributes, with_states},
         pointer_constraints::{PointerConstraint, with_pointer_constraint},
     },
 };
@@ -30,6 +31,17 @@ enum Constraint {
     Locked,
     /// Pointer stays within the region (the whole surface if `None`).
     Confined(Option<RegionAttributes>),
+}
+
+/// Whether the surface-local `point` lies on `surface`: inside its size and input region. A confinement keeps the
+/// pointer there whatever its region says (pointer-constraints: the region is intersected with the input region).
+fn on_surface(surface: &WlSurface, point: Point<i32, Logical>) -> bool {
+    with_states(surface, |states| {
+        // Without a known size (no buffer yet) only the input region can say.
+        let size = states.data_map.get::<RendererSurfaceStateUserData>().and_then(|state| state.lock().unwrap().surface_size());
+        let input = states.cached_state.get::<SurfaceAttributes>().current().input_region.clone();
+        size.is_none_or(|size| Rectangle::from_size(size).contains(point)) && input.is_none_or(|region| region.contains(point))
+    })
 }
 
 /// What is under the pointer: a client's surface with the global position of its origin, or the built-in shell.
@@ -268,7 +280,8 @@ impl State {
                     match self.active_constraint(surface) {
                         Some(Constraint::Locked) => return pointer.frame(self),
                         Some(Constraint::Confined(region)) => {
-                            let inside = region.as_ref().is_none_or(|r| r.contains((target - *origin).to_i32_floor()));
+                            let local = (target - *origin).to_i32_floor();
+                            let inside = on_surface(surface, local) && region.as_ref().is_none_or(|r| r.contains(local));
                             if !inside {
                                 target = self.pointer_location;
                             }
