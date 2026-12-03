@@ -167,6 +167,7 @@ xwayland = [
     "x11rb/composite",
     "x11rb/xfixes",
     "x11rb/randr",
+    "x11rb/shape",
     "x11rb_event_source",
     "scopeguard",
 ]

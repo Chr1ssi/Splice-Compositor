@@ -175,6 +175,7 @@ use x11rb::{
         composite::{ConnectionExt as _, Redirect},
         randr::{ConnectionExt as _, Notify, NotifyMask},
         render::{ConnectionExt as _, CreatePictureAux, PictureWrapper},
+        shape::{ConnectionExt as _, SK, SO},
         sync::{ConnectionExt as _, Counter},
         xfixes::ConnectionExt as _,
         xproto::{
@@ -1680,6 +1681,13 @@ where
 
                     surface.state.lock().unwrap().mapped_onto = Some(frame_win);
 
+                    // Splice patch: mirror the input shape (see `sync_input_shape`); the client may have
+                    // shaped it before it mapped.
+                    conn.shape_select_input(win, true)?;
+                    if let Err(err) = sync_input_shape(&conn, win, frame_win) {
+                        debug!(window = ?win, ?err, "could not copy the input shape to the frame");
+                    }
+
                     // A MapRequest can only happen when an X11 window does not have the
                     // override-redirect flag set. It's possible for a window to be created as
                     // override-redirect and later set the flag to false before mapping.
@@ -2853,12 +2861,50 @@ where
                 }
             }
         }
+        Event::ShapeNotify(n) if n.shape_kind == SK::INPUT => {
+            let frame = xwm
+                .windows
+                .iter()
+                .find(|x| x.window_id() == n.affected_window)
+                .and_then(|surface| surface.state.lock().unwrap().mapped_onto);
+            if let Some(frame) = frame {
+                if let Err(err) = sync_input_shape(&conn, n.affected_window, frame) {
+                    debug!(window = ?n.affected_window, ?err, "could not copy the input shape to the frame");
+                }
+            }
+        }
         Event::Error(err) => {
             info!(?err, "Got X11 Error");
         }
         _ => {}
     }
     conn.flush()?;
+    Ok(())
+}
+
+/// Splice patch: copies the client's input shape onto its frame. Xwayland sets the input region of a toplevel's
+/// `wl_surface` from the shape of the window it made the surface for, which is our frame, so a
+/// client's own input shape (click-through overlays use one) would otherwise never reach the
+/// compositor. Newer Xwayland unions the shapes of all descendants itself (xserver MR 1517).
+fn sync_input_shape(
+    conn: &RustConnection,
+    client: X11Window,
+    frame: X11Window,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let rects = conn.shape_get_rectangles(client, SK::INPUT)?;
+    let geometry = conn.get_geometry(client)?;
+    let rects = rects.reply()?.rectangles;
+    let geometry = geometry.reply()?;
+    // shortcut: an input shape of exactly the window's size counts as unshaped (X11 reports an
+    // unshaped window that way); a client that sets such a shape and then resizes keeps a frame
+    // that follows the new size. Upgrade if a client relies on that.
+    let unshaped = matches!(rects.as_slice(), [r] if r.x == 0 && r.y == 0 && r.width == geometry.width && r.height == geometry.height);
+    if unshaped {
+        // No shape on the frame: its input follows its size.
+        conn.shape_mask(SO::SET, SK::INPUT, frame, 0, 0, x11rb::NONE)?;
+    } else {
+        conn.shape_combine(SO::SET, SK::INPUT, SK::INPUT, frame, 0, 0, client)?;
+    }
     Ok(())
 }
 

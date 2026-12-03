@@ -18,6 +18,10 @@
   (`X11Sockets::prepare`) and handed to Xwayland later, so that the compositor starts it when the first X11
   client connects (the connection waits in the socket's backlog). `XWayland::spawn` is now `prepare` plus
   the private spawn.
+- The X11 WM copies a client's input shape onto its frame (`sync_input_shape`, feature `x11rb/shape`) at the map
+  request and on every `ShapeNotify`. Xwayland 24.1 takes a toplevel `wl_surface`'s input region only from the
+  window it made the surface for, our frame, so click-through overlays (desktop pets) caught every click.
+  Can go once Xwayland unions the descendants' shapes itself (xserver MR 1517) in the Xwayland we ship.
 - `#![allow(warnings)]` in `src/lib.rs` so the vendored code does not clutter our build.
 
 Upstream since took over two earlier patches: `set_hidden` replaced our `set_iconic`, and the map request reads
