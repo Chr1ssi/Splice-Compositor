@@ -26,6 +26,9 @@ pub struct Rule {
     pub video: Option<bool>,
     /// Shown as a black area in screenshots, recordings and streams.
     pub block_from_capture: Option<bool>,
+    /// Keep the pointer inside the window while it has the focus (games without exclusive fullscreen);
+    /// it gets free when the focus moves on, by a workspace switch for example.
+    pub confine_pointer: Option<bool>,
 }
 
 /// What rules select a window by.
@@ -66,9 +69,10 @@ impl Rule {
             && self.opacity.is_none()
             && self.video.is_none()
             && self.block_from_capture.is_none()
+            && self.confine_pointer.is_none()
         {
             return Err(
-                "at least one action (workspace, output, floating, fullscreen, sticky, overlay, opacity, video or block_from_capture) is required"
+                "at least one action (workspace, output, floating, fullscreen, sticky, overlay, opacity, video, block_from_capture or confine_pointer) is required"
                     .into(),
             );
         }
@@ -119,6 +123,11 @@ pub fn video(rules: &[Rule], window: Subject) -> Option<bool> {
 /// Whether the last matching rule keeps the window out of captures.
 pub fn blocks_capture(rules: &[Rule], window: Subject) -> bool {
     rules.iter().filter(|rule| rule.matches(window)).filter_map(|rule| rule.block_from_capture).next_back() == Some(true)
+}
+
+/// Whether the last matching rule keeps the pointer inside the focused window.
+pub fn confines_pointer(rules: &[Rule], window: Subject) -> bool {
+    rules.iter().filter(|rule| rule.matches(window)).filter_map(|rule| rule.confine_pointer).next_back() == Some(true)
 }
 
 /// Whether any rule keeps windows out of captures (otherwise captures need no second look).
@@ -293,5 +302,12 @@ mod tests {
         let config = Config::parse("[[rules]]\napp_id = 'BongoCat.x86_64'\noverlay = true").unwrap();
         assert!(resolve(&config.rules, app(Some("BongoCat.x86_64"), false), false).overlay);
         assert!(!resolve(&config.rules, app(Some("other"), false), false).overlay);
+    }
+
+    #[test]
+    fn confine_pointer_counts_as_an_action() {
+        let config = Config::parse("[[rules]]\napp_id = 'steam_app_*'\nconfine_pointer = true").unwrap();
+        assert!(confines_pointer(&config.rules, app(Some("steam_app_361420"), false)));
+        assert!(!confines_pointer(&config.rules, app(Some("librewolf"), false)));
     }
 }

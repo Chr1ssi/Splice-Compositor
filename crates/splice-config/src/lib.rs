@@ -12,7 +12,7 @@ use std::{
 
 use keys::Result;
 pub use keys::{Modifiers, parse_key};
-pub use rules::{Placement, Rule, Subject, any_blocks_capture, blocks_capture, glob, opacity, resolve, video};
+pub use rules::{Placement, Rule, Subject, any_blocks_capture, blocks_capture, confines_pointer, glob, opacity, resolve, video};
 pub use sections::{
     AccelProfile, AppearanceConfig, EffectsConfig, HexColor, IdleConfig, InputConfig, KeyboardConfig, OutputConfig, OutputMode,
     OutputTransform, RenderConfig, ShellStyle, VrrConfig,

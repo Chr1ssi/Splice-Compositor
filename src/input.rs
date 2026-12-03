@@ -276,6 +276,10 @@ impl State {
                         None => {}
                     }
                 }
+                if let Some(area) = self.pointer_confined_to() {
+                    target.x = target.x.clamp(f64::from(area.x), f64::from(area.x + area.width.max(1)) - 1.0);
+                    target.y = target.y.clamp(f64::from(area.y), f64::from(area.y + area.height.max(1)) - 1.0);
+                }
                 let (x, y) = self.desktop.desk.clamp_to_monitors((target.x, target.y));
                 self.pointer_location = (x, y).into();
                 self.pointer_moved(event.time());
@@ -554,6 +558,33 @@ impl State {
         let time = InputTime::now();
         pointer.motion(self, under, &MotionEvent { location: self.pointer_location, serial, time });
         pointer.frame(self);
+    }
+
+    /// The content area of the focused window that a `confine_pointer` rule keeps the pointer in, once the pointer
+    /// is inside it. A hidden window (another workspace shown) has no frame, which lets the pointer go.
+    fn pointer_confined_to(&self) -> Option<splice_layout::Rect> {
+        if self.overview_open()
+            || self.selecting.is_some()
+            || self.picking.is_some()
+            || self.desktop.drag.is_some()
+            || self.session_lock.is_active()
+        {
+            return None;
+        }
+        let m = self.desktop.get(self.desktop.focused()?)?;
+        let (frame, border) = m.frame?;
+        let area = splice_layout::Rect {
+            x: frame.x + border,
+            y: frame.y + border,
+            width: frame.width - 2 * border,
+            height: frame.height - 2 * border,
+        };
+        let inside = |p: f64, start: i32, len: i32| p >= f64::from(start) && p < f64::from(start + len);
+        let (x, y) = (self.pointer_location.x, self.pointer_location.y);
+        (inside(x, area.x, area.width)
+            && inside(y, area.y, area.height)
+            && splice_config::confines_pointer(&self.config.rules, m.subject()))
+        .then_some(area)
     }
 
     /// The pointer constraint of `surface`, if one is active.
