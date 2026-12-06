@@ -423,6 +423,7 @@ impl State {
         }
         // The palette's strength depends on the style: generate the theme again (it reloads the config once done).
         let restyled = self.config.appearance.style != new.appearance.style;
+        let relocated = self.config.night_light.location != new.night_light.location;
         // Monitor and session settings and the choice of shell need a restart; everything else applies live.
         let Config { workspace_outputs, gaming_output, idle, vrr, builtin_shell, .. } = std::mem::take(&mut self.config);
         self.config = Config { workspace_outputs, gaming_output, idle, vrr, builtin_shell, ..new };
@@ -443,6 +444,9 @@ impl State {
         self.refresh();
         if restyled {
             self.regenerate_theme();
+        }
+        if relocated && self.shell.control.night_light {
+            self.gammastep_start();
         }
         tracing::info!("configuration reloaded");
     }

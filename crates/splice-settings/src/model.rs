@@ -212,6 +212,14 @@ pub static SETTINGS: &[Setting] = &[
     )),
     restart(s("vrr.enabled", "VRR (adaptive Sync)", "Nur bei einem Vollbild-Spiel auf dem gewählten Monitor.", General, Bool, "false")),
     restart(s("vrr.output", "VRR-Monitor", "Name des Monitors, z. B. DP-3.", General, Text, "\"\"")),
+    s(
+        "night_light.location",
+        "Nachtlicht-Standort",
+        "Breite:Länge, z. B. 52.52:13.40; dann wird es nur zwischen Sonnenunter- und -aufgang warm. Leer = immer warm.",
+        General,
+        Text,
+        "",
+    ),
 ];
 
 pub fn settings_of(page: Page) -> impl Iterator<Item = &'static Setting> {

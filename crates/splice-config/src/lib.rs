@@ -14,8 +14,8 @@ use keys::Result;
 pub use keys::{Modifiers, parse_key};
 pub use rules::{Placement, Rule, Subject, any_blocks_capture, blocks_capture, confines_pointer, glob, opacity, resolve, video};
 pub use sections::{
-    AccelProfile, AppearanceConfig, EffectsConfig, HexColor, IdleConfig, InputConfig, KeyboardConfig, OutputConfig, OutputMode,
-    OutputTransform, RenderConfig, ShellStyle, VrrConfig,
+    AccelProfile, AppearanceConfig, EffectsConfig, HexColor, IdleConfig, InputConfig, KeyboardConfig, NightLightConfig, OutputConfig,
+    OutputMode, OutputTransform, RenderConfig, ShellStyle, VrrConfig,
 };
 use serde::Deserialize;
 use splice_layout::MAX_NUMBER;
@@ -98,6 +98,7 @@ pub struct Config {
     pub float_dialogs: bool,
     pub game_app_id_prefixes: Vec<String>,
     pub vrr: VrrConfig,
+    pub night_light: NightLightConfig,
     pub render: RenderConfig,
     pub input: InputConfig,
     pub effects: EffectsConfig,
@@ -163,6 +164,7 @@ impl Default for Config {
             gaming_output: None,
             game_app_id_prefixes: Vec::new(),
             vrr: VrrConfig::default(),
+            night_light: NightLightConfig::default(),
             render: RenderConfig::default(),
             input: InputConfig::default(),
             effects: EffectsConfig::default(),
@@ -382,6 +384,7 @@ impl Config {
             return Err("game_app_id_prefixes must not contain empty values".into());
         }
         config.vrr.validate()?;
+        config.night_light.validate()?;
         config.render.validate()?;
         config.input.validate()?;
         config.effects.validate()?;
@@ -688,6 +691,9 @@ mod tests {
             "[render]\nlate = true",
             "[vrr]\nenabled = true",
             "[vrr]\nenabled = true\noutput = ''",
+            "[night_light]\nlocation = '52.5'",
+            "[night_light]\nlocation = '91:13'",
+            "[night_light]\nlocation = 'Berlin'",
             "[appearance]\nactive_border = 'blue'",
             "[[outputs]]\nname = ''",
             "[[outputs]]\nname = 'DP-1'\nmode = '1920'",

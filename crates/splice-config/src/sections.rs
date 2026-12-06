@@ -60,6 +60,26 @@ impl VrrConfig {
     }
 }
 
+/// The night light tile: without a location it warms the screen while on; with one it follows the sun.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NightLightConfig {
+    /// `"LAT:LON"` in degrees (gammastep's own form), e.g. `"52.52:13.40"`.
+    pub location: Option<String>,
+}
+
+impl NightLightConfig {
+    pub fn validate(&self) -> Result<()> {
+        let Some(location) = &self.location else { return Ok(()) };
+        let parsed =
+            location.split_once(':').and_then(|(lat, lon)| Some((lat.trim().parse::<f64>().ok()?, lon.trim().parse::<f64>().ok()?)));
+        match parsed {
+            Some((lat, lon)) if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) => Ok(()),
+            _ => Err("night_light.location must be \"LAT:LON\" in degrees, e.g. \"52.52:13.40\"".into()),
+        }
+    }
+}
+
 /// Pointer and keyboard behaviour; unset values leave the device's own setting alone.
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]

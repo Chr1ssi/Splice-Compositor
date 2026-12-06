@@ -79,14 +79,19 @@ impl State {
         self.shell_changed();
     }
 
-    fn gammastep_start(&mut self) {
+    pub fn gammastep_start(&mut self) {
         self.gammastep_stop();
         let control = &mut self.shell.control;
         control.starts += 1;
         let start = control.starts;
-        // One-shot mode keeps running on Wayland: the warm ramp lasts as long as the process.
         let mut command = std::process::Command::new("gammastep");
-        command.args(["-m", "wayland", "-O", "4000"]).env("WAYLAND_DISPLAY", &self.socket_name);
+        command.args(["-m", "wayland"]).env("WAYLAND_DISPLAY", &self.socket_name);
+        match &self.config.night_light.location {
+            // Follows the sun: neutral by day, warm by night, fading at dusk and dawn.
+            Some(location) => command.args(["-l", location, "-t", "6500:4000"]),
+            // One-shot mode keeps running on Wayland: the warm ramp lasts as long as the process.
+            None => command.args(["-O", "4000"]),
+        };
         crate::shell_services::end_with_parent(&mut command);
         let (sender, ended) = channel::channel();
         let watched = self.loop_handle.insert_source(ended, move |event, _, state: &mut State| {
