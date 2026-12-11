@@ -189,6 +189,9 @@ struct Gpu {
     gbm: GbmDevice<DrmDeviceFd>,
     renderer: GlesRenderer,
     render_node: DrmNode,
+    /// The `render` feedback of every output, built once: smithay compares feedbacks by pointer first, and
+    /// equal ones built per output made it compare whole format tables per surface and frame.
+    render_feedback: Option<DmabufFeedback>,
     scanner: DrmScanner,
     surfaces: HashMap<crtc::Handle, Surface>,
     notifier: RegistrationToken,
@@ -604,8 +607,18 @@ impl State {
             .insert_source(notifier, move |event, metadata, state| state.on_drm_event(dev_id, event, metadata))
             .map_err(|e| e.error)?;
         tracing::info!("GPU {} ready (render node {:?})", path.display(), render_node);
-        self.udev.as_mut().unwrap().gpu =
-            Some(Gpu { dev_id, drm, gbm, renderer, render_node, scanner: DrmScanner::new(), surfaces: HashMap::new(), notifier: token });
+        let render_feedback = render_feedback(&renderer, render_node);
+        self.udev.as_mut().unwrap().gpu = Some(Gpu {
+            dev_id,
+            drm,
+            gbm,
+            renderer,
+            render_node,
+            render_feedback,
+            scanner: DrmScanner::new(),
+            surfaces: HashMap::new(),
+            notifier: token,
+        });
         Ok(())
     }
 
@@ -721,7 +734,8 @@ impl State {
                 return;
             }
         };
-        let feedback = surface_feedback(&gpu.renderer, &compositor, gpu.render_node);
+        let feedback =
+            gpu.render_feedback.as_ref().and_then(|render| surface_feedback(&gpu.renderer, &compositor, gpu.render_node, render));
         gpu.surfaces.insert(
             crtc,
             Surface {
@@ -1110,25 +1124,34 @@ fn set_vrr(compositor: &mut GbmCompositor, connector: connector::Handle, on: boo
     }
 }
 
-/// Buffer feedback for one output: what the renderer takes, plus a tranche that steers
+/// Buffer feedback for buffers that are composited: what the renderer takes.
+fn render_feedback(renderer: &GlesRenderer, render_node: DrmNode) -> Option<DmabufFeedback> {
+    let render_formats = renderer.dmabuf_formats();
+    DmabufFeedbackBuilder::new(render_node.dev_id(), render_formats.iter().copied())
+        .add_preference_tranche(render_node.dev_id(), TrancheFlags::Sampling, render_formats.iter().copied(), 3u32..=6)
+        .build()
+        .ok()
+}
+
+/// Buffer feedback for one output: the GPU's shared `render` feedback, plus one with a tranche that steers
 /// clients towards buffers the display planes can scan out directly.
-fn surface_feedback(renderer: &GlesRenderer, compositor: &GbmCompositor, render_node: DrmNode) -> Option<SurfaceFeedback> {
+fn surface_feedback(
+    renderer: &GlesRenderer,
+    compositor: &GbmCompositor,
+    render_node: DrmNode,
+    render: &DmabufFeedback,
+) -> Option<SurfaceFeedback> {
     let render_formats = renderer.dmabuf_formats();
     let scanout_formats: Vec<_> =
         compositor.surface().plane_info().formats.iter().filter(|format| render_formats.contains(format)).copied().collect();
     let scanout_device = compositor.surface().device_fd().dev_id().ok()?;
     let builder = DmabufFeedbackBuilder::new(render_node.dev_id(), render_formats.iter().copied());
-    let render = builder
-        .clone()
-        .add_preference_tranche(render_node.dev_id(), TrancheFlags::Sampling, render_formats.iter().copied(), 3u32..=6)
-        .build()
-        .ok()?;
     let scanout = builder
         .add_preference_tranche(scanout_device, TrancheFlags::Scanout, scanout_formats, 4u32..=6)
         .add_preference_tranche(render_node.dev_id(), TrancheFlags::Sampling, render_formats.iter().copied(), 4u32..=6)
         .build()
         .ok()?;
-    Some(SurfaceFeedback { render, scanout })
+    Some(SurfaceFeedback { render: render.clone(), scanout })
 }
 
 fn gbm_clone(gbm: &GbmDevice<DrmDeviceFd>) -> GbmDevice<DrmDeviceFd> {
