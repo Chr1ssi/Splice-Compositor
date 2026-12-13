@@ -2,7 +2,7 @@
 //! and shut down. The last three count down five seconds around their icon before they happen.
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use crate::{Align, Color, Measure, Node, Rect, Scene, Shape, TextStyle, Theme, bar::button_shape, i18n::Language};
+use crate::{Align, Color, Measure, Node, Rect, Scene, Shape, TextStyle, Theme, bar::button_shape, i18n::Language, theme::SELECTED_WASH};
 
 /// The dimming over the whole monitor behind the card.
 pub const BACKDROP: Color = Color::rgba(0, 0, 0, 0x66);
@@ -34,17 +34,12 @@ impl PowerAction {
         }
     }
 
-    /// The color of the tile's icon and countdown: the theme's accent, or in the cyberdeck style one of the wallpaper's
-    /// accents for each action, with the alert color for shutting down.
+    /// The color of the tile's icon and countdown: the theme's accent, and in the cyberdeck style the alert color for
+    /// shutting down, the one action that ends everything.
     fn color(self, theme: &Theme) -> Color {
-        if theme.shape != Shape::Chamfer {
-            return theme.accent;
-        }
         match self {
-            PowerAction::Lock => theme.accent,
-            PowerAction::Logout => theme.tertiary,
-            PowerAction::Reboot => theme.secondary,
-            PowerAction::Poweroff => theme.alert,
+            PowerAction::Poweroff if theme.shape == Shape::Chamfer => theme.alert,
+            _ => theme.accent,
         }
     }
 
@@ -153,13 +148,24 @@ pub fn scene(model: &PowerModel, theme: &Theme, measure: &mut impl Measure) -> S
                 let rect = Rect::new(MARGIN + index as f32 * (tile_width + 12.0), y, tile_width, 112.0);
                 let target = PowerTarget::Tile(action);
                 let lit = model.hover == Some(target) || model.focus == Some(target);
-                let fill = if lit { action.color(theme) } else { theme.glass_surface() };
+                let deck = theme.shape == Shape::Chamfer;
+                // The cyberdeck lays a wash of the action's color under a lit tile and leaves its other icons in the
+                // text color, so that only shutting down stands out.
+                let fill = match (lit, deck) {
+                    (true, true) => action.color(theme).with_alpha(SELECTED_WASH),
+                    (true, false) => action.color(theme),
+                    (false, _) => theme.glass_surface(),
+                };
                 scene.push(Node::Rect { rect, radius: 22.0, fill, border: None });
                 // Icon and label as one column in the middle of the tile, 10 apart.
                 let (icon, label) = (TextStyle::new(34.0), TextStyle::new(13.0));
                 let (icon_h, label_h) = (measure.line_height(icon), measure.line_height(label));
                 let top = rect.y + (rect.h - icon_h - 10.0 - label_h) / 2.0;
-                let (icon_color, label_color) = if lit { (theme.background, theme.background) } else { (action.color(theme), theme.text) };
+                let (icon_color, label_color) = match (lit, deck) {
+                    (true, false) => (theme.background, theme.background),
+                    (false, true) if action != PowerAction::Poweroff => (theme.text, theme.text),
+                    _ => (action.color(theme), theme.text),
+                };
                 let row = |top, h| Rect::new(rect.x, top, rect.w, h);
                 let text = action.icon().into();
                 scene.push(Node::Label { rect: row(top, icon_h), text, style: icon, color: icon_color, align: Align::Center });
@@ -276,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cyberdeck_gives_each_action_its_own_color_and_shutting_down_red() {
+    fn the_cyberdeck_sets_only_shutting_down_apart_in_red() {
         let json = r##"{"version":1,"colors":{"primary":{"default":{"hex":"#8799ff"}},"secondary":{"default":{"hex":"#00a9fa"}},"tertiary":{"default":{"hex":"#c085ff"}},"error":{"default":{"hex":"#ff291a"}}}}"##;
         let normal = Theme::new(
             Palette {
@@ -301,9 +307,18 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(icon_color(&deck, PowerAction::Poweroff), deck.alert);
-        assert_eq!(icon_color(&deck, PowerAction::Reboot), deck.secondary);
-        assert_eq!(icon_color(&deck, PowerAction::Logout), deck.tertiary);
+        assert_eq!(icon_color(&deck, PowerAction::Reboot), deck.text);
+        assert_eq!(icon_color(&deck, PowerAction::Logout), deck.text);
         assert_eq!(icon_color(&normal, PowerAction::Poweroff), normal.accent);
+        // A lit tile gets a wash of the accent and keeps its icon in it.
+        let lit = scene(&PowerModel { hover: Some(PowerTarget::Tile(PowerAction::Lock)), ..model(None) }, &deck, &mut Mono);
+        let wash = deck.accent.with_alpha(SELECTED_WASH);
+        assert!(lit.nodes.iter().any(|node| matches!(node, Node::Rect { fill, .. } if *fill == wash)));
+        assert!(
+            lit.nodes
+                .iter()
+                .any(|node| matches!(node, Node::Label { text, color, .. } if *text == PowerAction::Lock.icon() && *color == deck.accent))
+        );
         // The countdown's ring and icon follow the action.
         let counting = scene(&model(Some(PowerAction::Poweroff)), &deck, &mut Mono);
         assert!(counting.nodes.iter().any(|node| matches!(node, Node::Arc { color, start, .. } if *color == deck.alert && *start < 0.0)));

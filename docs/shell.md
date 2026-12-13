@@ -37,19 +37,17 @@ durchsucht cosmic-text jede Schrift des gesuchten Gewichts und behält sie im Sp
   des Primärakzents und färbt auch die Terminalfarben kräftiger; Terminal, GTK, Vesktop und Neovim folgen, weil sie
   aus derselben `theme.json` erzeugt werden. Alle Kontraste des normalen Farbschemas bleiben erhalten. Auch die Fensterrahmen folgen dem Stil (Abschrägung,
   Klammern, Leuchten: `docs/effects.md`).
-  **Farbe im Text:** Damit nicht alles weiß ist, setzt der Stil einiges in den beiden anderen Akzenten des Wallpapers
-  (`secondary`, `tertiary` der `theme.json`) und in Rot: in der Bar die Uhr (sekundär), Lautstärke und Medientitel
-  (tertiär) und der Ausschalter (Rot, ebenso Neustart und Ausschalten am Anmeldebildschirm); am Sperr- und
-  Anmeldebildschirm das Datum (sekundär) und der Code links der Karte wie in einem Editor (Schlüsselwörter tertiär,
-  Typen sekundär, Kommentare gedämpft); im Ausschaltmenü jede Aktion in einer Farbe (Sperren Primärakzent, Abmelden
-  tertiär, Neustart sekundär, Ausschalten rot) samt Countdown; beim Benachrichtigungskopf (`MSG·…`) und dem gewählten
-  Eintrag des Launchers die zweite Akzentfarbe. Der normale Stil bleibt unverändert. Beim Wechsel des
-  Stils (Config-Reload) erzeugt der Compositor das Farbschema aus dem gewählten Wallpaper neu und lädt danach die Shell.
-  Dazu kommen Kleinigkeiten: In der Bar heißen die Workspaces `01`, `02`, …, der ausgewählte Knopf ist solide in der
-  Akzentfarbe gefüllt (dunkle Schrift), die Uhr steht in Großbuchstaben, und die Lautstärke zeigt acht Segmente
-  (`▮▮▮▮▮▯▯▯ 62%`). Der Launcher trägt den Titel in der Akzentfarbe (`ANWENDUNGEN //`) und umrandet die ausgewählte
-  Zeile mit einer Akzentlinie. Jede Benachrichtigung hat oben eine Kennung (`MSG·07 · APP`, bei kritischen in der
-  Warnfarbe), die den Namen der App ersetzt, der sonst unten steht.
+  **Farbe:** Der Akzent zeigt Zustand, keine Dekoration: Was gewählt ist (Workspace, offenes Panel, Zeile des
+  Launchers, Kachel des Ausschaltmenüs), bekommt eine Wäsche aus 20 % Akzent und seine Schrift im Akzent. Rot steht nur
+  für Gefahr: die Aufnahme in der Bar, kritische Benachrichtigungen (roter Rand statt des Akzents) und Ausschalten
+  samt Countdown im Ausschaltmenü. Der Rest der Bar ist Textfarbe, Medientitel und Power-Knopf sind gedämpft; die
+  übrigen Kacheln des Ausschaltmenüs tragen ihr Symbol in der Textfarbe. Der Launcher hat die ruhige Überschrift
+  „Anwendungen“ und ein Suchfeld mit Haarlinie, Benachrichtigungen nennen ihre App unten wie im normalen Stil. Am Sperr-
+  und Anmeldebildschirm bleiben die Farben der beiden anderen Akzente (`secondary`, `tertiary`): das Datum (sekundär),
+  der Code links der Karte wie in einem Editor (Schlüsselwörter tertiär, Typen sekundär, Kommentare gedämpft) und
+  Neustart und Ausschalten in Rot. Der normale Stil bleibt unverändert. Beim Wechsel des Stils (Config-Reload) erzeugt
+  der Compositor das Farbschema aus dem gewählten Wallpaper neu und lädt danach die Shell. In der Bar heißen die
+  Workspaces `01`, `02`, ….
   Sperr- und Anmeldebildschirm bekommen eine Kennungszeile in der Karte (`SPLICE // LOCK` oder `SPLICE // LOGIN`, daneben
   die Monitorgröße), das Datum in Großbuchstaben und ein feines Zeilenraster (Scanlines: jede dritte Zeile ein dunkler
   Strich) über dem abgedunkelten Bild, auf jedem Monitor. Die Karte sitzt höher als im normalen Stil (bei 42 % der Monitorhöhe, mindestens 48 Pixel unter dem Datum). Der Anmeldebildschirm zeigt auf Monitoren ab 1212 Pixel Breite links

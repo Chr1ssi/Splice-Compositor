@@ -4,7 +4,7 @@ use crate::{
     Align, Color, Measure, Node, Rect, Scene, Shape, TextStyle, Theme,
     i18n::Language,
     scene::Picture,
-    theme::{BAR_HEIGHT, BAR_MARGIN, ISLAND_HEIGHT},
+    theme::{BAR_HEIGHT, BAR_MARGIN, ISLAND_HEIGHT, SELECTED_WASH},
 };
 
 /// Height of a button.
@@ -96,7 +96,8 @@ struct Button {
     icons: bool,
     selected: bool,
     marked: bool,
-    /// The text's color where the button is neither selected nor lit (the cyberdeck's colored bar).
+    /// The text's color where the button is neither selected nor lit (the cyberdeck's quieter media title and power
+    /// button).
     tint: Option<Color>,
     target: BarTarget,
 }
@@ -199,13 +200,12 @@ pub fn scene(model: &BarModel, theme: &Theme, measure: &mut impl Measure) -> Sce
     let mut middle = Vec::new();
     if let Some(title) = &model.media {
         let button = Button::fixed(format!("󰎆 {title}"), (model.width * 0.24).min(260.0), BarTarget::Panel(Panel::Media));
-        let button = button.selected(model.open_panel == Some(Panel::Media)).tinted(deck.then_some(theme.tertiary));
+        let button = button.selected(model.open_panel == Some(Panel::Media)).tinted(deck.then_some(theme.muted));
         middle.push(Content::Buttons(vec![button]));
     }
     let open = |p: Panel| model.open_panel == Some(p);
-    let clock_text = if deck { model.clock.to_uppercase() } else { model.clock.clone() };
-    let clock = Button::fit(measure, clock_text, false, BarTarget::Panel(Panel::Calendar), open(Panel::Calendar));
-    middle.push(Content::Buttons(vec![clock.tinted(deck.then_some(theme.secondary))]));
+    let clock = Button::fit(measure, model.clock.clone(), false, BarTarget::Panel(Panel::Calendar), open(Panel::Calendar));
+    middle.push(Content::Buttons(vec![clock]));
 
     let mut right = Vec::new();
     if model.capturing {
@@ -220,17 +220,15 @@ pub fn scene(model: &BarModel, theme: &Theme, measure: &mut impl Measure) -> Sce
     let audio = match model.audio {
         None => "󰕾 —".to_owned(),
         Some(Audio { muted: true, .. }) => format!("󰖁 {}", tr("Stumm")),
-        Some(Audio { volume, .. }) if deck => format!("󰕾 {}%", (volume * 100.0).round()),
         Some(Audio { volume, .. }) => format!("󰕾 {} %", (volume * 100.0).round()),
     };
     right.push(Content::Buttons(vec![
         Button::fit(measure, model.control_icon.clone(), true, panel(Panel::Control), open(Panel::Control)),
-        Button::fit(measure, notifications, false, panel(Panel::Notifications), open(Panel::Notifications))
-            .tinted((deck && model.notifications > 0).then_some(theme.accent)),
-        Button::fit(measure, audio, false, panel(Panel::Audio), open(Panel::Audio)).tinted(deck.then_some(theme.tertiary)),
+        Button::fit(measure, notifications, false, panel(Panel::Notifications), open(Panel::Notifications)),
+        Button::fit(measure, audio, false, panel(Panel::Audio), open(Panel::Audio)),
     ]));
     let power = Button::fit(measure, "⏻".into(), true, BarTarget::Power, model.power_open);
-    right.push(Content::Buttons(vec![power.tinted(deck.then_some(theme.alert))]));
+    right.push(Content::Buttons(vec![power.tinted(deck.then_some(theme.muted))]));
 
     let row_width = |islands: &[Content], measure: &mut _| {
         islands.iter().map(|i| i.width(measure)).sum::<f32>() + ISLAND_SPACING * islands.len().saturating_sub(1) as f32
@@ -319,18 +317,13 @@ pub fn button_shape_tinted<T: Clone>(
     marked: bool,
     hovered: bool,
 ) {
-    // The cyberdeck lights a selected button up solid, with dark text on it.
-    let solid = selected && theme.shape == Shape::Chamfer;
+    // The cyberdeck lays a wash of the accent under a selected button rather than the surface.
     if selected || hovered {
-        let fill = if solid { theme.accent } else { theme.surface };
+        let fill = if selected && theme.shape == Shape::Chamfer { theme.accent.with_alpha(SELECTED_WASH) } else { theme.surface };
         scene.push(Node::Rect { rect, radius: rect.h / 2.0, fill, border: None });
     }
     let label = Rect::new(rect.x + 6.0, rect.y, (rect.w - 12.0).max(0.0), rect.h);
-    let color = match (selected, solid) {
-        (true, true) => theme.background,
-        (true, false) => theme.accent,
-        _ => tint.unwrap_or(theme.text),
-    };
+    let color = if selected { theme.accent } else { tint.unwrap_or(theme.text) };
     let style = BUTTON_TEXT.icons(icons).bold(marked || selected);
     scene.push(Node::Label { rect: label, text: text.to_owned(), style, color, align: Align::Center });
     if marked && !selected {
@@ -412,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cyberdeck_bar_colors_the_clock_the_volume_and_the_power_button() {
+    fn the_cyberdeck_bar_keeps_its_text_plain_and_quiets_media_and_power() {
         let json = r##"{"version":1,"colors":{"primary":{"default":{"hex":"#8799ff"}},"secondary":{"default":{"hex":"#00a9fa"}},"tertiary":{"default":{"hex":"#c085ff"}},"error":{"default":{"hex":"#ff291a"}}}}"##;
         let c = |v| Color::rgba(v, v, v, 255);
         let normal = Theme::new(
@@ -430,9 +423,14 @@ mod tests {
                 })
                 .unwrap_or_else(|| panic!("no label {starts:?}"))
         };
-        assert_eq!(color_of(&deck, "⏻"), deck.alert);
-        assert_eq!(color_of(&deck, "DI."), deck.secondary);
-        assert_eq!(color_of(&deck, "󰕾"), deck.tertiary);
+        assert_eq!(color_of(&deck, "⏻"), deck.muted);
+        assert_eq!(color_of(&deck, "Di."), deck.text);
+        assert_eq!(color_of(&deck, "󰕾"), deck.text);
+        // Recording is the one thing in red.
+        let recording = scene(&BarModel { capturing: true, ..model() }, &deck, &mut Mono);
+        assert!(
+            recording.nodes.iter().any(|n| matches!(n, Node::Label { text, color, .. } if text.ends_with("Rec") && *color == deck.alert))
+        );
         // The normal bar sets them all like the other text.
         assert_eq!(color_of(&normal, "⏻"), normal.text);
         assert_eq!(color_of(&normal, "Di."), normal.text);
@@ -492,17 +490,18 @@ mod tests {
     }
 
     #[test]
-    fn the_cyberdeck_bar_numbers_workspaces_and_lights_the_selection() {
+    fn the_cyberdeck_bar_numbers_workspaces_and_washes_the_selection() {
         let deck = theme().with_shape(Shape::Chamfer);
         let audio = Some(Audio { volume: 0.5, muted: false });
         let scene = scene(&BarModel { audio, ..model() }, &deck, &mut Mono);
         assert_eq!(label(&scene, BarTarget::Workspace(1)), "01");
-        assert_eq!(label(&scene, BarTarget::Panel(Panel::Audio)), "󰕾 50%");
-        assert_eq!(label(&scene, BarTarget::Panel(Panel::Calendar)), "DI. 20. OKT.  19:15");
-        // The selected workspace is filled with the accent and its number is dark.
+        assert_eq!(label(&scene, BarTarget::Panel(Panel::Audio)), "󰕾 50 %");
+        assert_eq!(label(&scene, BarTarget::Panel(Panel::Calendar)), "Di. 20. Okt.  19:15");
+        // The selected workspace has a wash of the accent under its number in the accent.
         let first = scene.target_rect(&BarTarget::Workspace(1)).unwrap();
-        assert!(scene.nodes.iter().any(|n| matches!(n, Node::Rect { rect, fill, .. } if *rect == first && *fill == deck.accent)));
-        assert!(scene.nodes.iter().any(|n| matches!(n, Node::Label { text, color, .. } if text == "01" && *color == deck.background)));
+        let wash = deck.accent.with_alpha(SELECTED_WASH);
+        assert!(scene.nodes.iter().any(|n| matches!(n, Node::Rect { rect, fill, .. } if *rect == first && *fill == wash)));
+        assert!(scene.nodes.iter().any(|n| matches!(n, Node::Label { text, color, .. } if text == "01" && *color == deck.accent)));
         // The normal bar keeps its texts and lights the selection with the accent text on the surface.
         let plain = super::scene(&BarModel { audio, ..model() }, &theme(), &mut Mono);
         assert_eq!(label(&plain, BarTarget::Workspace(1)), "1");

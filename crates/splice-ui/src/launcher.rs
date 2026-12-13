@@ -6,7 +6,7 @@ use crate::{
     edit::Input,
     i18n::Language,
     scene::Picture,
-    theme::{PANEL_PADDING, PANEL_RADIUS},
+    theme::{PANEL_PADDING, PANEL_RADIUS, SELECTED_WASH},
 };
 
 /// What the launcher searches in, of an application.
@@ -148,15 +148,16 @@ pub fn scene(model: &LauncherModel, theme: &Theme, measure: &mut impl Measure) -
     let deck = theme.shape == Shape::Chamfer;
     let header = TextStyle::new(14.0).bold(true);
     let header_h = measure.line_height(header);
-    // The cyberdeck marks the card like a console section: in the accent color, closed by slashes.
-    let (title, title_color) =
-        if deck { (format!("{} //", tr("ANWENDUNGEN")), theme.accent) } else { (tr("ANWENDUNGEN").to_owned(), theme.text) };
+    // The cyberdeck's title is a quiet heading like the panels' sections: the list is what matters.
+    let (title, title_color) = if deck { (tr("Anwendungen"), theme.muted) } else { (tr("ANWENDUNGEN"), theme.text) };
+    let title = title.to_owned();
     scene.push(Node::Label { rect: Rect::new(x, y, inner, header_h), text: title, style: header, color: title_color, align: Align::Left });
     y += header_h + SPACING;
 
     // The search field, which always has the keyboard.
     let field = Rect::new(x, y, inner, SEARCH_HEIGHT);
-    scene.push(Node::Rect { rect: field, radius: SEARCH_HEIGHT / 2.0, fill: theme.glass_surface(), border: Some((1.0, theme.border)) });
+    let field_line = if deck { theme.glass_border() } else { theme.border };
+    scene.push(Node::Rect { rect: field, radius: SEARCH_HEIGHT / 2.0, fill: theme.glass_surface(), border: Some((1.0, field_line)) });
     let (start, scrolled) = search_text(measure, &model.query, field.w);
     let text_area = Rect::new(field.x + start, field.y, field.w - 2.0 * start, field.h);
     let cursor_x = measure.width(model.query.before_cursor(), SEARCH_TEXT);
@@ -196,8 +197,7 @@ pub fn scene(model: &LauncherModel, theme: &Theme, measure: &mut impl Measure) -
         }
         let target = LauncherTarget::App(index);
         if index == model.selected && deck {
-            // A washed accent with its line, as a selected row of a console menu.
-            scene.push(Node::Rect { rect: row, radius: 14.0, fill: theme.accent.with_alpha(0.14), border: Some((1.0, theme.accent)) });
+            scene.push(Node::Rect { rect: row, radius: 14.0, fill: theme.accent.with_alpha(SELECTED_WASH), border: None });
         } else if index == model.selected || model.hover == Some(target) {
             scene.push(Node::Rect { rect: row, radius: 14.0, fill: theme.surface, border: None });
         }
@@ -209,13 +209,11 @@ pub fn scene(model: &LauncherModel, theme: &Theme, measure: &mut impl Measure) -
         }
         let column_w = (inner - 70.0).max(0.0);
         let top = row.y + (ROW_HEIGHT - name_h - 3.0 - detail_h) / 2.0;
-        // The cyberdeck's selected row names its app in the second accent.
-        let name_color = if index == model.selected && deck { theme.secondary } else { theme.text };
         scene.push(Node::Label {
             rect: Rect::new(row.x + 56.0, top, column_w, name_h),
             text: app.name.clone(),
             style: name_style,
-            color: name_color,
+            color: theme.text,
             align: Align::Left,
         });
         let detail = Rect::new(row.x + 56.0, top + name_h + 3.0, column_w, detail_h);
@@ -327,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cyberdeck_launcher_titles_in_accent_and_outlines_the_selected_row() {
+    fn the_cyberdeck_launcher_has_a_quiet_title_and_washes_the_selected_row() {
         let deck = theme().with_shape(Shape::Chamfer);
         let model = LauncherModel {
             output: (1280.0, 800.0),
@@ -339,13 +337,12 @@ mod tests {
             language: Language::German,
         };
         let scene = scene(&model, &deck, &mut Mono);
-        assert!(
-            scene.nodes.iter().any(|n| matches!(n, Node::Label { text, color, .. } if text == "ANWENDUNGEN //" && *color == deck.accent))
-        );
+        assert!(scene.nodes.iter().any(|n| matches!(n, Node::Label { text, color, .. } if text == "Anwendungen" && *color == deck.muted)));
+        // A wash of the accent, no line; the name stays in the text color.
         let row = scene.target_rect(&LauncherTarget::App(0)).unwrap();
-        assert!(scene.nodes.iter().any(
-            |n| matches!(n, Node::Rect { rect, border: Some((width, color)), .. } if *rect == row && *width == 1.0 && *color == deck.accent)
-        ));
+        let wash = deck.accent.with_alpha(SELECTED_WASH);
+        assert!(scene.nodes.iter().any(|n| matches!(n, Node::Rect { rect, fill, border: None, .. } if *rect == row && *fill == wash)));
+        assert!(scene.nodes.iter().any(|n| matches!(n, Node::Label { text, color, .. } if text == "Probe Browser" && *color == deck.text)));
     }
 
     #[test]

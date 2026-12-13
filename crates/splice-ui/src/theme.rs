@@ -55,6 +55,9 @@ pub const ROW_RADIUS: f32 = 14.0;
 pub const GLASS_OPACITY: f32 = 0.7;
 /// Chamfered surfaces are nearly solid: they stand apart from the wallpaper by their tone, not by a line.
 pub const CHAMFER_GLASS_OPACITY: f32 = 0.95;
+/// The cyberdeck marks what is selected with this much of the accent under it, the accent itself for its text: the
+/// accent shows state, not decoration.
+pub const SELECTED_WASH: f32 = 0.2;
 /// The cyberdeck's hairline around its surfaces: the text color, faint, so that it follows a light scheme too.
 const CHAMFER_HAIRLINE: f32 = 0.07;
 

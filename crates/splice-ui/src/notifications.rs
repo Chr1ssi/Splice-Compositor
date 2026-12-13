@@ -74,18 +74,6 @@ pub fn card(
     let column = (width - 2.0 * PADDING - if has_image { IMAGE + PADDING } else { 0.0 } - 32.0).max(0.0);
     let mut y = PADDING;
 
-    // The cyberdeck gives a card a console tag (`MSG·07 · APP`) on top, in place of the app name below the text.
-    let deck = theme.shape == Shape::Chamfer;
-    if deck {
-        let style = TextStyle::new(12.0);
-        let height = measure.line_height(style);
-        let app = if view.app_name.is_empty() { String::new() } else { format!(" · {}", view.app_name.to_uppercase()) };
-        let color = if view.critical { theme.alert } else { theme.secondary };
-        let rect = Rect::new(left, y, column, height);
-        nodes.push(Node::Label { rect, text: format!("MSG·{:02}{app}", id % 100), style, color, align: Align::Left });
-        y += height + SPACING;
-    }
-
     let title_style = TextStyle::new(15.0).bold(true);
     let title_height = measure.line_height(title_style);
     let title = [&view.summary, &view.app_name].into_iter().find(|t| !t.is_empty()).cloned();
@@ -106,7 +94,7 @@ pub fn card(
         nodes.push(Node::RichText { rect, spans: view.body.clone(), style: TEXT, color: theme.text, max_lines });
         y += SPACING + height;
     }
-    if !view.app_name.is_empty() && !deck {
+    if !view.app_name.is_empty() {
         let style = TextStyle::new(12.0);
         let height = measure.line_height(style);
         let rect = Rect::new(left, y + SPACING, column, height);
@@ -139,8 +127,10 @@ pub fn card(
         nodes.insert(0, Node::Image { rect: Rect::new(PADDING, PADDING, IMAGE, IMAGE), picture: picture.clone() });
     }
     let fill = if compact { theme.glass() } else { theme.glass_surface() };
-    // A card in the center sits on the panel's glass; a toast floats, so it needs an edge.
-    let border = if view.critical { Some((2.0, theme.accent)) } else { compact.then(|| (1.0, theme.glass_border())) };
+    // A card in the center sits on the panel's glass; a toast floats, so it needs an edge. The cyberdeck keeps its
+    // accent for what is selected and marks a critical card in the alert color.
+    let critical = if theme.shape == Shape::Chamfer { theme.alert } else { theme.accent };
+    let border = if view.critical { Some((2.0, critical)) } else { compact.then(|| (1.0, theme.glass_border())) };
     nodes.insert(0, Node::Rect { rect: Rect::new(0.0, 0.0, width, height), radius: CARD_RADIUS, fill, border });
     targets.insert(0, (Rect::new(0.0, 0.0, width, height), CardTarget::Card(id)));
     Card { height, nodes, targets }
@@ -279,28 +269,24 @@ mod tests {
     }
 
     #[test]
-    fn the_cyberdeck_card_has_a_console_tag_in_place_of_the_app_name() {
-        let deck = theme().with_shape(Shape::Chamfer);
+    fn the_cyberdeck_card_names_its_app_and_marks_a_critical_one_in_the_alert_color() {
+        let json = r##"{"version":1,"colors":{"primary":{"default":{"hex":"#8799ff"}},"error":{"default":{"hex":"#ff291a"}}}}"##;
+        let c = |v| crate::Color::rgba(v, v, v, 255);
+        let palette = Palette { background: c(10), surface: c(20), text: c(200), muted: c(150), accent: c(90), border: c(60) };
+        let (plain, deck) = (Theme::new(palette, Some(json)), Theme::new(palette, Some(json)).with_shape(Shape::Chamfer));
+        // Laid out like the normal card: the app name below the text, in the muted color.
         let card = card(&view(107), &deck, &mut Mono, 390.0, true, None, Language::English);
-        let labels: Vec<(&str, crate::Color)> = card
-            .nodes
-            .iter()
-            .filter_map(|n| match n {
-                Node::Label { text, color, .. } => Some((text.as_str(), *color)),
-                _ => None,
-            })
-            .collect();
-        // The tag on top in the accent color (the id modulo 100), the app name not repeated below.
-        assert_eq!(labels[0], ("MSG·07 · APP", deck.accent));
-        assert!(!labels.iter().any(|(text, _)| *text == "App"), "{labels:?}");
-        // The same height as the normal card: the tag takes the app name's row.
-        let plain = super::card(&view(107), &theme(), &mut Mono, 390.0, true, None, Language::English);
-        assert_eq!(card.height, plain.height);
-        let critical = NotificationView { critical: true, ..view(1) };
-        let card = super::card(&critical, &deck, &mut Mono, 390.0, true, None, Language::English);
-        assert!(
-            card.nodes.iter().any(|n| matches!(n, Node::Label { text, color, .. } if text.starts_with("MSG·01") && *color == deck.alert))
-        );
+        assert!(card.nodes.iter().any(|n| matches!(n, Node::Label { text, color, .. } if text == "App" && *color == deck.muted)));
+        assert_eq!(card.height, super::card(&view(107), &plain, &mut Mono, 390.0, true, None, Language::English).height);
+        let border = |theme: &Theme| {
+            let critical = NotificationView { critical: true, ..view(1) };
+            match super::card(&critical, theme, &mut Mono, 390.0, true, None, Language::English).nodes[0] {
+                Node::Rect { border, .. } => border,
+                _ => panic!("the card's rectangle comes first"),
+            }
+        };
+        assert_eq!(border(&deck), Some((2.0, deck.alert)));
+        assert_eq!(border(&plain), Some((2.0, plain.accent)));
     }
 
     #[test]
