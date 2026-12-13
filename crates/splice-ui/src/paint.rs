@@ -33,22 +33,22 @@ pub fn paint_with<T>(scene: &Scene<T>, fonts: &mut Fonts, scale: f32, shape: Sha
         let bounds = clip.as_ref().map_or(everything, |(_, bounds)| *bounds);
         match node {
             Node::Rect { rect, radius, fill, border } => {
-                let radius = radius.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0);
+                let corner = corner_of(shape, radius.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0));
                 match border {
                     Some((width, color)) if *width > 0.0 && rect.w > 2.0 * width && rect.h > 2.0 * width => {
                         let inner = rect.inset(*width);
-                        let inner_radius = (radius - width).max(0.0);
-                        fill_path(&mut pixmap, outlined(shape, &inner, inner_radius), *fill, FillRule::Winding, transform, mask);
+                        let inner_corner = inner_corner_of(shape, corner, *width);
+                        fill_path(&mut pixmap, outlined(shape, &inner, inner_corner), *fill, FillRule::Winding, transform, mask);
                         // The ring between the outline and the inner edge, so a translucent fill and border do
                         // not add up where they would overlap.
                         let mut ring = PathBuilder::new();
-                        push_outline(shape, &mut ring, rect, radius);
-                        push_outline(shape, &mut ring, &inner, inner_radius);
+                        push_outline(shape, &mut ring, rect, corner);
+                        push_outline(shape, &mut ring, &inner, inner_corner);
                         if let Some(ring) = ring.finish() {
                             fill_path(&mut pixmap, Some(ring), *color, FillRule::EvenOdd, transform, mask);
                         }
                     }
-                    _ => fill_path(&mut pixmap, outlined(shape, rect, radius), *fill, FillRule::Winding, transform, mask),
+                    _ => fill_path(&mut pixmap, outlined(shape, rect, corner), *fill, FillRule::Winding, transform, mask),
                 }
             }
             Node::Label { rect, text, style, color, align } => {
@@ -123,23 +123,47 @@ fn fill_path(pixmap: &mut Pixmap, path: Option<Path>, color: Color, rule: FillRu
     }
 }
 
-fn outlined(shape: Shape, rect: &Rect, radius: f32) -> Option<Path> {
-    let mut builder = PathBuilder::new();
-    push_outline(shape, &mut builder, rect, radius);
-    builder.finish()
-}
-
-fn push_outline(shape: Shape, builder: &mut PathBuilder, rect: &Rect, radius: f32) {
+/// What `shape` draws for a corner `radius`: the radius itself, or the length of the cut that stands for it.
+fn corner_of(shape: Shape, radius: f32) -> f32 {
     match shape {
-        Shape::Round => push_rounded(builder, rect, radius),
-        Shape::Chamfer => push_chamfered(builder, rect, chamfer_of(radius)),
+        Shape::Round => radius,
+        Shape::Chamfer => chamfer_of(radius),
     }
 }
 
-/// The cut that stands for a corner `radius`: half of it, between 3 and 14 pixels. Radii below 3 (marks, bars) stay
-/// square.
+/// The corner of the inner edge of a border `width` wide inside an outline with `corner`. A cut moves in by less
+/// than the width, so the ring along it is as wide as along the straight edges: (2 - sqrt 2) × width less.
+fn inner_corner_of(shape: Shape, corner: f32, width: f32) -> f32 {
+    match shape {
+        Shape::Round => (corner - width).max(0.0),
+        Shape::Chamfer => (corner - (2.0 - std::f32::consts::SQRT_2) * width).max(0.0),
+    }
+}
+
+/// The outline of `rect` with corners as `corner_of` gives them for `shape`.
+fn outlined(shape: Shape, rect: &Rect, corner: f32) -> Option<Path> {
+    let mut builder = PathBuilder::new();
+    push_outline(shape, &mut builder, rect, corner);
+    builder.finish()
+}
+
+fn push_outline(shape: Shape, builder: &mut PathBuilder, rect: &Rect, corner: f32) {
+    match shape {
+        Shape::Round => push_rounded(builder, rect, corner),
+        Shape::Chamfer => push_chamfered(builder, rect, corner),
+    }
+}
+
+/// The cut that stands for a corner `radius`. Three sizes, so that the shapes share a few cuts rather than one per
+/// radius: rows and buttons 4 pixels, cards and the bar's islands 6, panels and other cards on their own 8. Radii
+/// below 3 (marks, bars) stay square.
 fn chamfer_of(radius: f32) -> f32 {
-    if radius < 3.0 { 0.0 } else { (radius * 0.5).clamp(3.0, 14.0) }
+    match radius {
+        r if r < 3.0 => 0.0,
+        r if r < 16.0 => 4.0,
+        r if r < 20.0 => 6.0,
+        _ => 8.0,
+    }
 }
 
 /// A rectangle with its top left and bottom right corner cut off by `cut` (at most half of a side).
@@ -247,12 +271,36 @@ mod tests {
         assert_eq!(pixel(&pixmap, 20, 0), [255, 0, 0, 255]);
         assert_eq!(pixel(&pixmap, 39, 0), [255, 0, 0, 255]);
         assert_eq!(pixel(&pixmap, 0, 19), [255, 0, 0, 255]);
-        // The cut corners show nothing, and the line runs along the cut.
+        // The cut corners show nothing (radius 10 after the clamp: a cut of 4).
         assert_eq!(pixel(&pixmap, 0, 0)[3], 0);
         assert_eq!(pixel(&pixmap, 39, 19)[3], 0);
         assert_eq!(pixel(&pixmap, 1, 1)[3], 0);
-        assert!(pixel(&pixmap, 2, 3)[0] > 150, "{:?}", pixel(&pixmap, 2, 3));
         assert_eq!(pixel(&pixmap, 5, 5), [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn radii_fall_into_three_cuts() {
+        assert_eq!([2.0, 3.0, 13.0, 14.0, 16.0, 18.0, 20.0, 28.0].map(chamfer_of), [0.0, 4.0, 4.0, 4.0, 6.0, 6.0, 8.0, 8.0]);
+    }
+
+    #[test]
+    fn a_chamfered_border_is_as_wide_along_the_cut_as_along_the_edges() {
+        // A 2 pixel border around a cut of 8, drawn 8 times as large: along the diagonal x = y the ring is
+        // crossed at 45 degrees, so it spans width / sqrt 2 pixels there, against the full width at the top.
+        let mut scene: Scene<()> = Scene::new(60.0, 60.0);
+        let red = Color::rgba(255, 0, 0, 255);
+        scene.push(Node::Rect {
+            rect: Rect::new(0.0, 0.0, 60.0, 60.0),
+            radius: 24.0,
+            fill: Color::rgba(0, 0, 255, 255),
+            border: Some((2.0, red)),
+        });
+        let pixmap = paint_with(&scene, &mut Fonts::load(), 8.0, Shape::Chamfer).expect("pixels");
+        let red_at = |x: u32, y: u32| pixel(&pixmap, x, y)[0] > 127;
+        let straight = (0..80).filter(|&y| red_at(240, y)).count() as f32;
+        let diagonal = (0..120).filter(|&i| red_at(i, i)).count() as f32;
+        assert_eq!(straight, 16.0);
+        assert!((diagonal - straight / std::f32::consts::SQRT_2).abs() <= 1.5, "diagonal {diagonal}, straight {straight}");
     }
 
     #[test]

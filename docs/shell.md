@@ -26,9 +26,11 @@ durchsucht cosmic-text jede Schrift des gesuchten Gewichts und behält sie im Sp
   Schließen-Knopf).
 - Theme aus `theme.json` (sonst `[appearance]`), neu geladen mit dem Config-Reload/Theme-Reload des Pickers.
 - **Stil** `[appearance] style = "cyberdeck"` (Standard `default`): Alle Flächen der Shell, die sonst gerundet sind
-  (Bar-Inseln, Panels, Launcher, Karten, Knöpfe), bekommen stattdessen abgeschrägte Ecken oben links und unten rechts
-  (die Abschrägung ist der halbe Radius, 3 bis 14 Pixel; Radien unter 3 bleiben eckig). Die Flächen der Shell sind
-  fast undurchsichtig (90 %) und tragen eine durchgehende Linie in der Linienfarbe des Farbschemas. Dasselbe Stilmittel
+  (Bar-Inseln, Panels, Launcher, Karten, Knöpfe), bekommen stattdessen abgeschrägte Ecken oben links und unten rechts,
+  in drei Größen: 4 Pixel für Zeilen und Knöpfe (Radius unter 16), 6 für Karten und die Inseln der Bar (unter 20),
+  8 für Panels und alles Größere; Radien unter 3 bleiben eckig. Die Flächen der Shell sind fast undurchsichtig (95 %)
+  und heben sich durch ihren Ton vom Wallpaper ab, nicht durch eine Linie: Ihr Rand ist eine Haarlinie in der
+  Textfarbe mit 7 % Deckkraft. Dasselbe Stilmittel
   gilt für alles, was `splice-ui` zeichnet, auch Sperrbildschirm und Anmeldebildschirm. Die Farben kommen weiter aus dem
   Wallpaper: Der Generator (`splice-theme`) lässt die Akzente mit hoher Chroma (Primär, Sekundär, Tertiär bei Ton 66 bis
   74) auf Flächen leuchten, die Richtung Schwarz sinken (Oberfläche Ton 4 statt 7), zeichnet die Linien im Farbton

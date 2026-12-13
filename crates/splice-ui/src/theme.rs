@@ -14,7 +14,7 @@ pub struct Palette {
 }
 
 /// How the shell draws its rounded shapes: with round corners, or chamfered at the top left and bottom right
-/// (the `cyberdeck` style, whose lines are drawn solid on nearly opaque surfaces).
+/// (the `cyberdeck` style, whose nearly opaque surfaces carry only a faint hairline).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Shape {
     #[default]
@@ -53,8 +53,10 @@ pub const CARD_RADIUS: f32 = 18.0;
 /// Rows and buttons inside cards (and their hover).
 pub const ROW_RADIUS: f32 = 14.0;
 pub const GLASS_OPACITY: f32 = 0.7;
-/// Chamfered surfaces are nearly solid: the hairline around them is what shows.
-pub const CHAMFER_GLASS_OPACITY: f32 = 0.9;
+/// Chamfered surfaces are nearly solid: they stand apart from the wallpaper by their tone, not by a line.
+pub const CHAMFER_GLASS_OPACITY: f32 = 0.95;
+/// The cyberdeck's hairline around its surfaces: the text color, faint, so that it follows a light scheme too.
+const CHAMFER_HAIRLINE: f32 = 0.07;
 
 /// The image `theme_json` (the contents of `theme.json`) was generated from: the lock screen's background. Like
 /// the colors, only of a file of version 1 with colors.
@@ -114,7 +116,7 @@ impl Theme {
     pub fn glass_border(&self) -> Color {
         match self.shape {
             Shape::Round => self.border.with_alpha(0.6),
-            Shape::Chamfer => self.border,
+            Shape::Chamfer => self.text.with_alpha(CHAMFER_HAIRLINE),
         }
     }
 }
