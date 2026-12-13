@@ -4,7 +4,7 @@
 //! clock. The compositor fills the models, uploads the pixels and routes input to the scenes' targets.
 //!
 //! The panels group their content in rounded cards (`theme` has the radii), and text is set in the
-//! system's sans-serif font.
+//! shell's font (`theme::FONT_FAMILY`).
 pub mod audio;
 pub mod bar;
 pub mod calendar;

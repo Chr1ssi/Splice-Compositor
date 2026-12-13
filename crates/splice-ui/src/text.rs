@@ -1,8 +1,8 @@
 //! Text with the system's fonts: measuring (for laying out scenes) and drawing glyphs into a pixmap.
 //!
-//! Text is set in the system's sans-serif font (what fontconfig answers for "Sans Serif"); the Nerd Font symbols
-//! inside it, which are private-use characters, always come from the icon font, so a label like "󰕾 80 %" mixes
-//! both. Lines are as high as the font's ascent plus descent, rounded up, which is a QML `Text`'s implicit height;
+//! Text is set in the shell's font (`theme::FONT_FAMILY`), or in the system's sans-serif font (what fontconfig
+//! answers for "Sans Serif") where that is not installed; the Nerd Font symbols inside it, which are private-use
+//! characters, always ask for the shell's font, so a label like "󰕾 80 %" may mix two fonts. Lines are as high as the font's ascent plus descent, rounded up, which is a QML `Text`'s implicit height;
 //! one-line texts sit in the middle of their box like `verticalAlignment: Text.AlignVCenter`.
 use std::collections::HashMap;
 
@@ -19,7 +19,8 @@ const ELLIPSIS: &str = "…";
 pub struct Fonts {
     system: FontSystem,
     cache: SwashCache,
-    /// The family fontconfig gives "Sans Serif", the system's font; `None`: the generic sans-serif family.
+    /// The family for text: the shell's font, else the one fontconfig gives "Sans Serif"; `None`: the generic
+    /// sans-serif family.
     sans: Option<String>,
     /// Ascent and descent per font, in pixels at its size.
     metrics: HashMap<StyleKey, (f32, f32)>,
@@ -73,7 +74,7 @@ fn runs(text: &str) -> impl Iterator<Item = (&str, bool)> {
 
 fn attrs(style: TextStyle, sans: Option<&str>) -> Attrs<'_> {
     let family = match sans {
-        _ if style.icons => Family::Name(theme::ICON_FONT_FAMILY),
+        _ if style.icons => Family::Name(theme::FONT_FAMILY),
         Some(sans) => Family::Name(sans),
         None => Family::SansSerif,
     };
@@ -160,7 +161,17 @@ impl Renderer for Moved<'_, '_> {
 impl Fonts {
     /// The fonts fontconfig's configuration lists. Reading them takes a while: do it on a worker thread.
     pub fn load() -> Self {
-        Self { system: FontSystem::new(), cache: SwashCache::new(), sans: sans_family(), metrics: HashMap::new() }
+        let system = FontSystem::new();
+        let installed = system.db().faces().any(|face| face.families.iter().any(|(family, _)| family == theme::FONT_FAMILY));
+        let sans = if installed {
+            Some(theme::FONT_FAMILY.to_owned())
+        } else {
+            // Without it every symbol goes through cosmic-text's fallback, which scans (and keeps) every face of
+            // the weight it looks for.
+            tracing::warn!("the shell's font {} is not installed: text gets the system's sans-serif font", theme::FONT_FAMILY);
+            sans_family()
+        };
+        Self { system, cache: SwashCache::new(), sans, metrics: HashMap::new() }
     }
 
     /// `spans` laid out at `scale` times the style's size, with lines `line_height` (unscaled) apart.

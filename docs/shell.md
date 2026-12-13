@@ -4,9 +4,11 @@ Der Compositor zeichnet die Shell selbst: Bar, Powermenü, Hinweise oben rechts,
 Sperrbildschirm, Anmeldebildschirm, Benachrichtigungen und Tray. Sie ist an, solange `builtin_shell = true` in der
 obersten Ebene der Config steht (Standard; gilt nach Neustart). Mit `builtin_shell = false` zeichnet der Compositor
 keine Shell, also auch keine Bar und keinen Sperrbildschirm; das ist nur für die nested Tests gedacht. Maße
-und Farben stehen in `crates/splice-ui/src/theme.rs`, die Texte in `i18n.rs`. Die Schrift ist die Systemschrift (die Familie, die fontconfig für
-„Sans Serif“ wählt, `fc-match`); Nerd-Font-Symbole in Texten setzt die Shell immer aus „IosevkaTerm Nerd Font
-Propo“, das dafür installiert sein muss. Die Panels gliedern ihren Inhalt in abgerundete Karten (Radien in
+und Farben stehen in `crates/splice-ui/src/theme.rs`, die Texte in `i18n.rs`. Text und Nerd-Font-Symbole setzt die Shell aus
+„JetBrainsMono Nerd Font Propo“ (`FONT_FAMILY` in `theme.rs`); das NixOS-Modul installiert sie
+(`nerd-fonts.jetbrains-mono`). Fehlt sie, steht einmal eine Warnung im Log, Text kommt dann aus der Systemschrift (die
+Familie, die fontconfig für „Sans Serif“ wählt, `fc-match`) und Symbole aus irgendeiner Schrift, die sie hat; dabei
+durchsucht cosmic-text jede Schrift des gesuchten Gewichts und behält sie im Speicher. Die Panels gliedern ihren Inhalt in abgerundete Karten (Radien in
 `crates/splice-ui/src/theme.rs`).
 
 ## Was sie schon kann

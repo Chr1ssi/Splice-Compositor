@@ -194,6 +194,9 @@ in
     };
 
     environment.systemPackages = [ cfg.package cfg.settingsPackage ];
+    # The built-in shell sets its text and symbols in JetBrainsMono Nerd Font Propo (splice-ui's theme.rs);
+    # system-wide, so the login screen's user has it too.
+    fonts.packages = [ pkgs.nerd-fonts.jetbrains-mono ];
     services.displayManager.sessionPackages =
       [ (sessionPackage "splice" "splice" "Smithay-based tiling compositor with its built-in shell" quiet) ]
       ++ lib.optional cfg.devSession

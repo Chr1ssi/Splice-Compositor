@@ -9,6 +9,7 @@
   fontconfig,
   makeFontsConf,
   dejavu_fonts,
+  nerd-fonts,
   splice,
   splice-settings,
 }:
@@ -34,9 +35,9 @@ rustPlatform.buildRustPackage {
 
   nativeBuildInputs = splice.unwrapped.nativeBuildInputs ++ splice-settings.nativeBuildInputs ++ [ clippy rustfmt ];
   buildInputs = splice.unwrapped.buildInputs ++ splice-settings.buildInputs;
-  # splice-ui's tests draw text: fc-match and a font it can name.
+  # splice-ui's tests draw text: fc-match, the shell's font (as the module installs it) and a fallback.
   nativeCheckInputs = [ fontconfig ];
-  FONTCONFIG_FILE = makeFontsConf { fontDirectories = [ dejavu_fonts ]; };
+  FONTCONFIG_FILE = makeFontsConf { fontDirectories = [ nerd-fonts.jetbrains-mono dejavu_fonts ]; };
 
   # The development profile, as in `nix develop`: nothing here is installed.
   buildPhase = ''

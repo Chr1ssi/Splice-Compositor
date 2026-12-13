@@ -84,9 +84,8 @@ impl Rect {
     }
 }
 
-/// Font of a text: pixel size, weight and family (the system's sans-serif font as fontconfig names it; Nerd Font
-/// symbols in it and whole texts of `icons` come from `theme::ICON_FONT_FAMILY`, whose symbols do not overhang
-/// their cell).
+/// Font of a text: pixel size, weight and family (`theme::FONT_FAMILY`, else the system's sans-serif font as
+/// fontconfig names it; Nerd Font symbols in it and whole texts of `icons` always ask for `theme::FONT_FAMILY`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
     pub size: f32,

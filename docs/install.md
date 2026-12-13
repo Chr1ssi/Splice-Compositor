@@ -73,7 +73,8 @@ als `*.1` erhalten.
 5. Laufzeit-Programme: `swayidle`, `wlopm`, `wl-clipboard` (Screenshot in
    die Zwischenablage), `libnotify` (Benachrichtigung), `xwayland`, `polkit-gnome` (optional),
    `wireplumber` (`wpctl`: Lautstärke der eingebauten Bar), `fontconfig` (`fc-match`: Schrift der Formularfelder der
-   eingebauten Shell).
+   eingebauten Shell), die Schrift `nerd-fonts.jetbrains-mono` (Text und Symbole der eingebauten Shell; das
+   NixOS-Modul installiert sie).
 
 ## Erster Start auf der Hardware
 
