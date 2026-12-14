@@ -2,7 +2,7 @@
 //! edge for audio, command center and notifications, in the middle for media and calendar, with a title and
 //! the panel's content in an area that scrolls when the monitor is too low for it.
 use crate::{
-    Align, Color, Measure, Node, Rect, Scene, TextStyle, Theme,
+    Align, Color, Measure, Node, Rect, Scene, Shape, TextStyle, Theme,
     audio::{self, AudioModel, AudioTarget},
     bar::Panel,
     calendar::{self, CalendarModel, CalendarTarget},
@@ -19,8 +19,16 @@ pub const RIGHT: f32 = 8.0;
 pub const MARGIN: f32 = 20.0;
 /// How far the wheel moves a list per notch.
 pub const SCROLL_STEP: f32 = 60.0;
-/// Section titles inside a panel: small, bold and quiet, so the content stands out.
-pub const HEADING: TextStyle = TextStyle::new(13.0).bold(true);
+/// Section titles inside a panel: small, bold and quiet, so the content stands out (a size smaller in the
+/// cyberdeck, whose panels have a smaller title too).
+pub fn heading_style(theme: &Theme) -> TextStyle {
+    TextStyle::new(if theme.shape == Shape::Chamfer { 12.0 } else { 13.0 }).bold(true)
+}
+
+/// The panel's title.
+fn title_style(theme: &Theme) -> TextStyle {
+    TextStyle::new(if theme.shape == Shape::Chamfer { 17.0 } else { 19.0 }).bold(true)
+}
 
 /// What a click in a panel means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,11 +74,12 @@ impl Content {
 
     /// A section title on one line at `y`, `width` wide; returns its height.
     pub fn heading(&mut self, theme: &Theme, measure: &mut impl Measure, y: f32, width: f32, text: &str) -> f32 {
-        let height = measure.line_height(HEADING);
+        let style = heading_style(theme);
+        let height = measure.line_height(style);
         self.push(Node::Label {
             rect: Rect::new(0.0, y, width, height),
             text: text.to_owned(),
-            style: HEADING,
+            style,
             color: theme.muted,
             align: Align::Left,
         });
@@ -148,7 +157,7 @@ pub fn scene(model: &PanelModel, theme: &Theme, measure: &mut impl Measure) -> P
         ContentModel::Control(control) => (control::content(control, model.hover.as_ref(), theme, measure, inner, model.language), 0.0),
         ContentModel::Calendar(calendar) => (calendar::content(calendar, model.hover.as_ref(), theme, measure, inner, model.language), 0.0),
     };
-    let title_style = TextStyle::new(19.0).bold(true);
+    let title_style = title_style(theme);
     let title_height = measure.line_height(title_style);
     let height = (content.height + 82.0).max(150.0).min(model.output.1 - BAR_HEIGHT - 18.0);
     let mut scene = Scene::new(width, height);
@@ -236,5 +245,26 @@ mod tests {
             })
         };
         assert_eq!(title(&panel), title(&scrolled));
+    }
+
+    #[test]
+    fn the_cyberdeck_sets_titles_and_headings_a_size_smaller() {
+        let model = PanelModel {
+            kind: Panel::Audio,
+            output: (1280.0, 800.0),
+            content: ContentModel::Audio(AudioModel::default()),
+            scroll: 0.0,
+            hover: None,
+            language: Language::English,
+        };
+        let size_of = |theme: &Theme, wanted: &str| {
+            scene(&model, theme, &mut Mono).scene.nodes.iter().find_map(|n| match n {
+                Node::Label { text, style, .. } if text == wanted => Some(style.size),
+                _ => None,
+            })
+        };
+        let deck = theme().with_shape(Shape::Chamfer);
+        assert_eq!((size_of(&deck, "Audio"), size_of(&deck, "Applications")), (Some(17.0), Some(12.0)));
+        assert_eq!((size_of(&theme(), "Audio"), size_of(&theme(), "Applications")), (Some(19.0), Some(13.0)));
     }
 }

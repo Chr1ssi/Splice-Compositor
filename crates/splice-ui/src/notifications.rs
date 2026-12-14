@@ -153,7 +153,7 @@ pub fn center(
     let count = items.len();
     let mut content = Content::default();
 
-    let heading_style = crate::panel::HEADING;
+    let heading_style = crate::panel::heading_style(theme);
     let heading =
         if count == 1 { tr("1 Benachrichtigung").to_owned() } else { language.trf("%1 Benachrichtigungen", &[&count.to_string()]) };
     let clear_text = tr("Alle löschen");

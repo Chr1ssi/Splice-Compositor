@@ -2,7 +2,7 @@
 //! and the next ones from `splice-calendar` (khal), a form that creates an event on the selected day, and a button
 //! that opens the calendar app. The form's fields and calendar choice are rounded boxes in the shell's theme.
 use crate::{
-    Align, Color, Measure, Node, Rect, Scene, TextStyle, Theme,
+    Align, Color, Measure, Node, Rect, Scene, Shape, TextStyle, Theme,
     bar::{BUTTON_HEIGHT, button_shape},
     edit::Input,
     i18n::Language,
@@ -474,9 +474,11 @@ pub fn content(
 
     // The selected day.
     let day = format!("{:02}. {}", model.selected.day, month_name(model.selected.month, model.time_language));
-    let header = TextStyle::new(16.0);
+    // The cyberdeck heads the day's events like the other panels' sections.
+    let (header, header_color) =
+        if theme.shape == Shape::Chamfer { (crate::panel::heading_style(theme), theme.muted) } else { (TextStyle::new(16.0), theme.text) };
     let header_rect = Rect::new(0.0, y, (width - 104.0).max(0.0), measure.line_height(header));
-    label(&mut content, header_rect, language.trf("Termine am %1", &[&day]), header, theme.text, Align::Left);
+    label(&mut content, header_rect, language.trf("Termine am %1", &[&day]), header, header_color, Align::Left);
     let add = Rect::new(header_rect.right() + 8.0, y, fitted_width(measure, "+"), BUTTON_HEIGHT);
     button(&mut content, theme, add, "+", model.creating, true, CalendarTarget::ToggleForm, hover);
     let reload = Rect::new(add.right() + 8.0, y, fitted_width(measure, "󰑐"), BUTTON_HEIGHT);
@@ -775,6 +777,19 @@ mod tests {
                 && texts.contains(&"Mon".to_owned())
                 && texts.contains(&"Events on 20. October".to_owned())
         );
+    }
+
+    #[test]
+    fn the_cyberdeck_heads_the_days_events_like_a_section() {
+        let style_of = |theme: &Theme| {
+            content(&model(), None, theme, &mut Mono, 360.0, Language::English).nodes.into_iter().find_map(|n| match n {
+                Node::Label { text, style, color, .. } if text.starts_with("Events on") => Some((style.size, color)),
+                _ => None,
+            })
+        };
+        let deck = theme().with_shape(Shape::Chamfer);
+        assert_eq!(style_of(&deck), Some((12.0, deck.muted)));
+        assert_eq!(style_of(&theme()), Some((16.0, theme().text)));
     }
 
     fn texts_of(model: &CalendarModel) -> Vec<String> {

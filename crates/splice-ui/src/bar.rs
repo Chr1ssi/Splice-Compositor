@@ -1,5 +1,6 @@
 //! The bar at the top of every monitor: rounded islands with the workspaces on the left, media
-//! and clock in the middle, recording, status and power on the right.
+//! and clock in the middle, recording, status and power on the right. The cyberdeck joins the middle and the right
+//! into one island each, their parts parted by thin dividers.
 use crate::{
     Align, Color, Measure, Node, Rect, Scene, Shape, TextStyle, Theme,
     i18n::Language,
@@ -16,6 +17,11 @@ const SPACING: f32 = 2.0;
 const ISLAND_SPACING: f32 = 8.0;
 /// Distance of the outer islands from the monitor's edges.
 const EDGE: f32 = 8.0;
+/// The room a divider between the parts of a joined island takes: a pixel with six on either side.
+const DIVIDER: f32 = 13.0;
+/// The divider's height and opacity (of the text color).
+const DIVIDER_HEIGHT: f32 = 14.0;
+const DIVIDER_ALPHA: f32 = 0.12;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Workspace {
@@ -140,14 +146,19 @@ impl Button {
 }
 
 impl Content {
+    /// Its width without the island's padding.
     fn width(&self, measure: &mut impl Measure) -> f32 {
-        let inner = match self {
+        match self {
             Content::Buttons(buttons) => buttons.iter().map(|b| b.width).sum::<f32>() + SPACING * buttons.len().saturating_sub(1) as f32,
             Content::Text { text, .. } => measure.width(text, BUTTON_TEXT.bold(true)).ceil() + 16.0,
             Content::Tray(icons) => 26.0 * icons.len() as f32 + SPACING * icons.len().saturating_sub(1) as f32,
-        };
-        inner + 8.0
+        }
     }
+}
+
+/// The width of an island holding `parts`: four pixels of padding on either side and a divider between two parts.
+fn island_width(parts: &[Content], measure: &mut impl Measure) -> f32 {
+    parts.iter().map(|part| part.width(measure)).sum::<f32>() + 8.0 + DIVIDER * parts.len().saturating_sub(1) as f32
 }
 
 /// The command center button's icon: Bluetooth when its adapter is on (`powered`, devices connected) and the
@@ -230,34 +241,55 @@ pub fn scene(model: &BarModel, theme: &Theme, measure: &mut impl Measure) -> Sce
     let power = Button::fit(measure, "⏻".into(), true, BarTarget::Power, model.power_open);
     right.push(Content::Buttons(vec![power.tinted(deck.then_some(theme.muted))]));
 
-    let row_width = |islands: &[Content], measure: &mut _| {
-        islands.iter().map(|i| i.width(measure)).sum::<f32>() + ISLAND_SPACING * islands.len().saturating_sub(1) as f32
+    // Each part its own island, or in the cyberdeck the middle's and the right's parts joined into one each.
+    let group = |parts: Vec<Content>| -> Vec<Vec<Content>> {
+        if deck { if parts.is_empty() { Vec::new() } else { vec![parts] } } else { parts.into_iter().map(|part| vec![part]).collect() }
     };
-    island(&mut scene, model, theme, EDGE, Content::Buttons(workspaces), measure);
+    let (middle, right) = (group(middle), group(right));
+    let row_width = |islands: &[Vec<Content>], measure: &mut _| {
+        islands.iter().map(|i| island_width(i, measure)).sum::<f32>() + ISLAND_SPACING * islands.len().saturating_sub(1) as f32
+    };
+    island(&mut scene, model, theme, EDGE, vec![Content::Buttons(workspaces)], measure);
     let mut x = (model.width - row_width(&middle, measure)) / 2.0;
-    for content in middle {
-        x += island(&mut scene, model, theme, x, content, measure) + ISLAND_SPACING;
+    for parts in middle {
+        x += island(&mut scene, model, theme, x, parts, measure) + ISLAND_SPACING;
     }
     let mut x = model.width - EDGE - row_width(&right, measure);
-    for content in right {
-        x += island(&mut scene, model, theme, x, content, measure) + ISLAND_SPACING;
+    for parts in right {
+        x += island(&mut scene, model, theme, x, parts, measure) + ISLAND_SPACING;
     }
     scene
 }
 
-/// Draw an island at `x` with its content and return its width.
-fn island(scene: &mut Scene<BarTarget>, model: &BarModel, theme: &Theme, x: f32, content: Content, measure: &mut impl Measure) -> f32 {
-    let width = content.width(measure);
+/// Draw an island at `x` with its parts, a divider between two, and return its width.
+fn island(scene: &mut Scene<BarTarget>, model: &BarModel, theme: &Theme, x: f32, parts: Vec<Content>, measure: &mut impl Measure) -> f32 {
+    let width = island_width(&parts, measure);
     let rect = Rect::new(x, BAR_MARGIN, width, ISLAND_HEIGHT);
     scene.push(Node::Rect { rect, radius: ISLAND_HEIGHT / 2.0, fill: theme.glass(), border: Some((1.0, theme.glass_border())) });
-    let top = rect.y + (ISLAND_HEIGHT - BUTTON_HEIGHT) / 2.0;
-    match content {
+    let mut left = x + 4.0;
+    for (index, part) in parts.into_iter().enumerate() {
+        if index > 0 {
+            let divider = Rect::new(left + (DIVIDER - 1.0) / 2.0, rect.y + (ISLAND_HEIGHT - DIVIDER_HEIGHT) / 2.0, 1.0, DIVIDER_HEIGHT);
+            scene.push(Node::Rect { rect: divider, radius: 0.0, fill: theme.text.with_alpha(DIVIDER_ALPHA), border: None });
+            left += DIVIDER;
+        }
+        let part_width = part.width(measure);
+        draw_part(scene, model, theme, Rect::new(left, rect.y, part_width, ISLAND_HEIGHT), part);
+        left += part_width;
+    }
+    width
+}
+
+/// Draw an island's part in `area`, the island's height and the part's width.
+fn draw_part(scene: &mut Scene<BarTarget>, model: &BarModel, theme: &Theme, area: Rect, part: Content) {
+    let (x, top) = (area.x, area.y + (ISLAND_HEIGHT - BUTTON_HEIGHT) / 2.0);
+    match part {
         Content::Text { text, color } => {
-            let rect = Rect::new(x + 4.0 + 8.0, top, width - 8.0 - 16.0, BUTTON_HEIGHT);
+            let rect = Rect::new(x + 8.0, top, area.w - 16.0, BUTTON_HEIGHT);
             scene.push(Node::Label { rect, text, style: BUTTON_TEXT.bold(true), color, align: Align::Left });
         }
         Content::Tray(icons) => {
-            let mut left = x + 4.0;
+            let mut left = x;
             for (index, icon) in icons.into_iter().enumerate() {
                 let rect = Rect::new(left, top, 26.0, BUTTON_HEIGHT);
                 let target = BarTarget::Tray(index);
@@ -272,7 +304,7 @@ fn island(scene: &mut Scene<BarTarget>, model: &BarModel, theme: &Theme, x: f32,
             }
         }
         Content::Buttons(buttons) => {
-            let mut left = x + 4.0;
+            let mut left = x;
             for button in buttons {
                 let rect = Rect::new(left, top, button.width, BUTTON_HEIGHT);
                 draw_button(scene, theme, rect, &button, model.hover == Some(button.target));
@@ -281,7 +313,6 @@ fn island(scene: &mut Scene<BarTarget>, model: &BarModel, theme: &Theme, x: f32,
             }
         }
     }
-    width
 }
 
 fn draw_button(scene: &mut Scene<BarTarget>, theme: &Theme, rect: Rect, button: &Button, hovered: bool) {
@@ -452,6 +483,30 @@ mod tests {
         fn rich_height(&mut self, spans: &[Span], style: TextStyle, width: f32, max_lines: usize) -> f32 {
             Mono.rich_height(spans, style, width, max_lines)
         }
+    }
+
+    #[test]
+    fn the_cyberdeck_bar_has_three_islands_with_dividers_between_their_parts() {
+        let model =
+            BarModel { media: Some("Song".into()), capturing: true, tray: vec![TrayIcon { picture: None, attention: false }], ..model() };
+        let count = |scene: &Scene<BarTarget>| {
+            let islands = scene.nodes.iter().filter(|n| matches!(n, Node::Rect { radius, .. } if *radius == ISLAND_HEIGHT / 2.0)).count();
+            let dividers =
+                scene.nodes.iter().filter(|n| matches!(n, Node::Rect { rect, .. } if rect.w == 1.0 && rect.h == DIVIDER_HEIGHT)).count();
+            (islands, dividers)
+        };
+        let deck = theme().with_shape(Shape::Chamfer);
+        let joined = scene(&model, &deck, &mut Mono);
+        // Workspaces; media | clock; recording | tray | status | power.
+        assert_eq!(count(&joined), (3, 1 + 3));
+        let separate = scene(&model, &theme(), &mut Mono);
+        assert_eq!(count(&separate), (1 + 2 + 4, 0));
+        // The joined right island still ends at the edge, and its parts keep their targets.
+        let power = joined.target_rect(&BarTarget::Power).unwrap();
+        assert_eq!(power.right(), 1280.0 - EDGE - 4.0);
+        let clock = joined.target_rect(&BarTarget::Panel(Panel::Calendar)).unwrap();
+        let media = joined.target_rect(&BarTarget::Panel(Panel::Media)).unwrap();
+        assert_eq!(clock.x, media.right() + DIVIDER);
     }
 
     #[test]

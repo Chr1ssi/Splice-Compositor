@@ -214,7 +214,7 @@ pub fn content(
 
     // The devices: the same, with the search beside the title.
     if let Some(adapter) = &model.adapter {
-        let heading_top = y + (BUTTON_HEIGHT - measure.line_height(crate::panel::HEADING)) / 2.0;
+        let heading_top = y + (BUTTON_HEIGHT - measure.line_height(crate::panel::heading_style(theme))) / 2.0;
         let heading_h = content.heading(theme, measure, heading_top, width, tr("Geräte"));
         if adapter.powered {
             let text = if adapter.discovering { format!("󰓛 {}", tr("Suche beenden")) } else { format!("󰍉 {}", tr("Suchen")) };
