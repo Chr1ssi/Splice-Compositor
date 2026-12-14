@@ -2,7 +2,7 @@
 //! applications come from the desktop entries, read by `splice-shell-services` (at its start and at every opening, so
 //! new ones show up), their icons after them. Open, it holds the keyboard; clicks beside it go to the windows.
 //! Starting an application, Escape or the binding of a lock closes it.
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Instant};
 
 use smithay::{
     backend::renderer::gles::GlesRenderer,
@@ -21,7 +21,7 @@ use splice_ui::{
 use crate::{
     State,
     render::OutputElement,
-    shell::{Painted, ShellHit, element, paint},
+    shell::{Painted, ShellHit, faded_element, faded_in, paint},
 };
 
 /// The applications as the services process read them, and the icons it sent.
@@ -41,6 +41,8 @@ pub struct Launcher {
     results: Vec<usize>,
     model: Option<LauncherModel>,
     painted: Option<Painted<LauncherTarget>>,
+    /// When it began to fade in (`None` without animations).
+    opened: Option<Instant>,
 }
 
 impl State {
@@ -61,8 +63,17 @@ impl State {
         self.panel_close();
         self.tray_menu_close();
         self.wallpaper_picker_close();
-        self.shell.launcher =
-            Some(Launcher { output, query: Input::default(), selected: 0, scroll: 0.0, results: Vec::new(), model: None, painted: None });
+        let opened = self.shell_fade_in(&output);
+        self.shell.launcher = Some(Launcher {
+            output,
+            query: Input::default(),
+            selected: 0,
+            scroll: 0.0,
+            results: Vec::new(),
+            model: None,
+            painted: None,
+            opened,
+        });
         self.services_send(Command::Applications);
         self.sync_focus();
         self.shell_changed();
@@ -266,7 +277,8 @@ impl State {
 
     pub fn launcher_elements(&self, renderer: &mut GlesRenderer, output: &Output) -> Option<OutputElement> {
         let launcher = self.shell.launcher.as_ref().filter(|l| &l.output == output)?;
-        element(renderer, launcher.painted.as_ref()?, self.launcher_origin()?, output.current_scale().fractional_scale())
+        let alpha = faded_in(launcher.opened, Instant::now());
+        faded_element(renderer, launcher.painted.as_ref()?, self.launcher_origin()?, output.current_scale().fractional_scale(), alpha)
     }
 
     pub fn launcher_at_pointer(&self) -> Option<ShellHit> {

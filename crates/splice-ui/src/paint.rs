@@ -157,7 +157,7 @@ fn push_outline(shape: Shape, builder: &mut PathBuilder, rect: &Rect, corner: f3
 /// The cut that stands for a corner `radius`. Three sizes, so that the shapes share a few cuts rather than one per
 /// radius: rows and buttons 4 pixels, cards and the bar's islands 6, panels and other cards on their own 8. Radii
 /// below 3 (marks, bars) stay square.
-fn chamfer_of(radius: f32) -> f32 {
+pub(crate) fn chamfer_of(radius: f32) -> f32 {
     match radius {
         r if r < 3.0 => 0.0,
         r if r < 16.0 => 4.0,

@@ -51,6 +51,13 @@ const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 /// How often the power menu redraws while its card resizes or counts down.
 pub const FRAME: Duration = Duration::from_millis(16);
+/// How long a panel, the launcher, a tray menu or the power menu takes to fade in (with `animation_ms` > 0).
+const FADE: Duration = Duration::from_millis(120);
+
+/// The opacity of something of the shell that began to fade in at `opened` (`None`: it shows at once).
+pub fn faded_in(opened: Option<Instant>, now: Instant) -> f32 {
+    opened.map_or(1.0, |opened| power::ease_out_cubic(now.duration_since(opened).as_secs_f32() / FADE.as_secs_f32()))
+}
 
 /// A scene and its pixels, ready to be shown.
 pub struct Painted<T> {
@@ -87,6 +94,8 @@ pub struct PowerMenu {
     ticking: bool,
     model: Option<PowerModel>,
     painted: Option<Painted<PowerTarget>>,
+    /// When it began to fade in (`None` without animations).
+    opened: Option<Instant>,
     /// The dimming over the whole monitor (one pixel, stretched).
     backdrop: MemoryRenderBuffer,
 }
@@ -140,7 +149,7 @@ pub struct Shell {
     clock: String,
     bars: Vec<Bar>,
     pub power: Option<PowerMenu>,
-    notices: Option<(Output, NoticesModel, Painted<NoticeTarget>)>,
+    pub notices: Option<(Output, NoticesModel, Painted<NoticeTarget>)>,
     /// The configuration error the user closed; it shows again once the error changes.
     dismissed_config_error: Option<String>,
     pub hover: Option<ShellHit>,
@@ -218,8 +227,19 @@ pub fn paint<T: Clone>(scene: Scene<T>, fonts: &mut Fonts, scale: f64) -> Option
 
 /// `painted` at `location` (logical, relative to the output) on an output at `scale`.
 pub fn element<T>(renderer: &mut GlesRenderer, painted: &Painted<T>, location: (f64, f64), scale: f64) -> Option<OutputElement> {
+    faded_element(renderer, painted, location, scale, 1.0)
+}
+
+/// `element` at the opacity `alpha`.
+pub fn faded_element<T>(
+    renderer: &mut GlesRenderer,
+    painted: &Painted<T>,
+    location: (f64, f64),
+    scale: f64,
+    alpha: f32,
+) -> Option<OutputElement> {
     let size = Size::<i32, Logical>::from((painted.scene.width.round() as i32, painted.scene.height.round() as i32));
-    stretched(renderer, &painted.buffer, painted.pixels, location, size, scale)
+    stretched(renderer, &painted.buffer, painted.pixels, location, size, scale, alpha)
 }
 
 pub fn stretched(
@@ -229,11 +249,13 @@ pub fn stretched(
     location: (f64, f64),
     size: Size<i32, Logical>,
     scale: f64,
+    alpha: f32,
 ) -> Option<OutputElement> {
     let location = Point::<f64, Physical>::from((location.0 * scale, location.1 * scale));
     // The buffer has scale 1: its `src` is in pixels, and `size` says how large it shows.
     let src = Rectangle::<f64, Logical>::from_size((f64::from(pixels.0), f64::from(pixels.1)).into());
-    match MemoryRenderBufferRenderElement::from_buffer(renderer, location, buffer, None, Some(src), Some(size), Kind::Unspecified) {
+    let alpha = (alpha < 1.0).then_some(alpha);
+    match MemoryRenderBufferRenderElement::from_buffer(renderer, location, buffer, alpha, Some(src), Some(size), Kind::Unspecified) {
         Ok(element) => Some(OutputElement::from(element)),
         Err(error) => {
             tracing::warn!("cannot upload a picture of the shell: {error}");
@@ -279,6 +301,27 @@ impl Shell {
     }
 }
 
+impl State {
+    /// Start a fade-in on `output`: redraw it every frame for the fade's length. Returns its start, `None` without
+    /// animations.
+    pub fn shell_fade_in(&mut self, output: &Output) -> Option<Instant> {
+        if self.config.effects.animation_ms == 0 {
+            return None;
+        }
+        let (start, output) = (Instant::now(), output.clone());
+        let ticker = self.loop_handle.insert_source(Timer::from_duration(FRAME), move |_, _, state: &mut State| {
+            state.queue_redraw_output(&output);
+            if start.elapsed() < FADE { TimeoutAction::ToDuration(FRAME) } else { TimeoutAction::Drop }
+        });
+        match ticker {
+            Ok(_) => Some(start),
+            Err(error) => {
+                tracing::warn!("the shell cannot fade in: {}", error.error);
+                None
+            }
+        }
+    }
+}
 impl State {
     /// Start the shell's helpers: the fonts load on a worker thread, the clock ticks every minute.
     pub fn shell_init(&mut self) {
@@ -537,8 +580,9 @@ impl State {
         elements.extend(self.tray_menu_elements(renderer, output));
         let Some((on, _, painted)) = self.shell.notices.as_ref().filter(|(on, _, _)| on == output) else { return elements };
         let scale = on.current_scale().fractional_scale();
-        let origin = self.notices_origin(on, painted);
-        elements.extend(origin.and_then(|origin| element(renderer, painted, origin, scale)));
+        let Some(origin) = self.notices_origin(on, painted) else { return elements };
+        elements.extend(self.toast_bar_elements(painted, origin, scale));
+        elements.extend(element(renderer, painted, origin, scale));
         elements
     }
 
@@ -547,9 +591,13 @@ impl State {
         let Some(menu) = self.shell.power.as_ref().filter(|m| &m.output == output) else { return Vec::new() };
         let Some(geo) = self.space.output_geometry(output) else { return Vec::new() };
         let scale = output.current_scale().fractional_scale();
-        let card =
-            menu.painted.as_ref().zip(self.power_card_origin(menu)).and_then(|(painted, origin)| element(renderer, painted, origin, scale));
-        let backdrop = stretched(renderer, &menu.backdrop, (1, 1), (0.0, 0.0), geo.size, scale);
+        let alpha = faded_in(menu.opened, Instant::now());
+        let card = menu
+            .painted
+            .as_ref()
+            .zip(self.power_card_origin(menu))
+            .and_then(|(painted, origin)| faded_element(renderer, painted, origin, scale, alpha));
+        let backdrop = stretched(renderer, &menu.backdrop, (1, 1), (0.0, 0.0), geo.size, scale, alpha);
         card.into_iter().chain(backdrop).collect()
     }
 
@@ -858,6 +906,7 @@ impl State {
         // Premultiplied: the color is black, so only the alpha stays.
         let premultiplied = [0, 0, 0, pixel[3]];
         self.shell.menus_opened += 1;
+        let opened = self.shell_fade_in(&output);
         self.shell.power = Some(PowerMenu {
             output,
             pending: None,
@@ -872,6 +921,7 @@ impl State {
             ticking: false,
             model: None,
             painted: None,
+            opened,
             backdrop: MemoryRenderBuffer::from_slice(&premultiplied, Fourcc::Abgr8888, (1, 1), 1, Transform::Normal, None),
         });
         if let Some(action) = pending {
@@ -1004,5 +1054,21 @@ impl State {
         self.shell.dirty = true;
         self.sync_focus();
         self.refresh_pointer_focus();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fade_rises_to_full_over_its_length() {
+        let opened = Instant::now();
+        assert_eq!(faded_in(None, opened), 1.0);
+        assert_eq!(faded_in(Some(opened), opened), 0.0);
+        let half = faded_in(Some(opened), opened + FADE / 2);
+        assert!(half > 0.5 && half < 1.0, "eased out: {half}");
+        assert_eq!(faded_in(Some(opened), opened + FADE), 1.0);
+        assert_eq!(faded_in(Some(opened), opened + FADE * 3), 1.0);
     }
 }

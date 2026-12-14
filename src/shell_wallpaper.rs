@@ -695,7 +695,7 @@ impl State {
                 }
             }
         }
-        elements.extend(stretched(renderer, &picker.backdrop, (1, 1), (0.0, 0.0), geo.size, scale));
+        elements.extend(stretched(renderer, &picker.backdrop, (1, 1), (0.0, 0.0), geo.size, scale, 1.0));
         elements
     }
 

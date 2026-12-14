@@ -2,6 +2,8 @@
 //! opens its menu if it has only a menu), the middle button activates it otherwise, the right button opens its
 //! menu, the wheel scrolls it. The menu opens below the bar at the right edge (one at a time, closing the panels);
 //! a click into it gives it the keyboard, a click elsewhere closes it.
+use std::time::Instant;
+
 use smithay::{backend::renderer::gles::GlesRenderer, output::Output};
 use splice_shell_protocol::{Command, MenuEntry, Toggle, TrayItem, TrayStatus};
 use splice_ui::{
@@ -15,7 +17,7 @@ use splice_ui::{
 use crate::{
     State,
     render::OutputElement,
-    shell::{Painted, ShellHit, element, paint},
+    shell::{Painted, ShellHit, faded_element, faded_in, paint},
 };
 
 const BTN_LEFT: u32 = 0x110;
@@ -70,6 +72,8 @@ pub struct TrayMenuOpen {
     max_scroll: f32,
     model: Option<TrayMenuModel>,
     painted: Option<Painted<MenuTarget>>,
+    /// When it began to fade in (`None` without animations).
+    opened: Option<Instant>,
 }
 
 impl TrayMenuOpen {
@@ -143,8 +147,10 @@ impl State {
         self.panel_close();
         self.tray_menu_close();
         let title = tray_menu::title(&item.title, &item.id, self.shell.language);
+        let opened = self.shell_fade_in(&output);
         self.shell.tray_menu = Some(TrayMenuOpen {
             output,
+            opened,
             address: item.address.clone(),
             title,
             root: None,
@@ -265,7 +271,8 @@ impl State {
 
     pub fn tray_menu_elements(&self, renderer: &mut GlesRenderer, output: &Output) -> Option<OutputElement> {
         let menu = self.shell.tray_menu.as_ref().filter(|m| &m.output == output)?;
-        element(renderer, menu.painted.as_ref()?, self.tray_menu_origin()?, output.current_scale().fractional_scale())
+        let alpha = faded_in(menu.opened, Instant::now());
+        faded_element(renderer, menu.painted.as_ref()?, self.tray_menu_origin()?, output.current_scale().fractional_scale(), alpha)
     }
 
     pub fn tray_menu_at_pointer(&self) -> Option<ShellHit> {

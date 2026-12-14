@@ -47,7 +47,11 @@ durchsucht cosmic-text jede Schrift des gesuchten Gewichts und behält sie im Sp
   der Code links der Karte wie in einem Editor (Schlüsselwörter tertiär, Typen sekundär, Kommentare gedämpft) und
   Neustart und Ausschalten in Rot. Der normale Stil bleibt unverändert. Beim Wechsel des Stils (Config-Reload) erzeugt
   der Compositor das Farbschema aus dem gewählten Wallpaper neu und lädt danach die Shell. In der Bar heißen die
-  Workspaces `01`, `02`, ….
+  Workspaces `01`, `02`, …, und die Bar hat drei Inseln: Workspaces links, Medien und Uhr in der Mitte, Aufnahme,
+  Tray, Status und Ausschalter rechts, die Teile einer Insel durch feine Trennstriche (Textfarbe, 12 %) geteilt.
+  Panels haben einen kleineren Titel (17 statt 19 Pixel) und Abschnittsüberschriften (12 statt 13). Ein Toast zeigt
+  mit einem dünnen Balken am unteren Rand (Akzent, 60 %), wie viel Zeit ihm bleibt; solange er läuft, zeichnet der
+  Compositor den Monitor jedes Frame neu.
   Sperr- und Anmeldebildschirm bekommen eine Kennungszeile in der Karte (`SPLICE // LOCK` oder `SPLICE // LOGIN`, daneben
   die Monitorgröße), das Datum in Großbuchstaben und ein feines Zeilenraster (Scanlines: jede dritte Zeile ein dunkler
   Strich) über dem abgedunkelten Bild, auf jedem Monitor. Die Karte sitzt höher als im normalen Stil (bei 42 % der Monitorhöhe, mindestens 48 Pixel unter dem Datum). Der Anmeldebildschirm zeigt auf Monitoren ab 1212 Pixel Breite links
@@ -63,7 +67,8 @@ durchsucht cosmic-text jede Schrift des gesuchten Gewichts und behält sie im Sp
   gebraucht; läuft ein anderer Dienst, wartet sie, bis er den Namen freigibt). Toasts erscheinen rechts oben auf dem
   ersten Monitor, höchstens vier, mit Bild oder App-Symbol, Fett/Kursiv/Unterstrichen aus der Markup, Aktionen und
   „×“. Ein Toast verschwindet nach der Zeit, die die App angibt, sonst nach 4 Sekunden (niedrige Dringlichkeit) oder
-  7 Sekunden, mit 0 bleibt er stehen; unter dem Mauszeiger bleibt er, danach läuft seine Zeit neu. Während ein Spiel
+  7 Sekunden, mit 0 bleibt er stehen; unter dem Mauszeiger bleibt er, danach läuft seine Zeit neu (im Cyberdeck-Stil
+  zeigt ein Balken die verbleibende Zeit). Während ein Spiel
   im Vollbild läuft, erscheinen nur kritische Meldungen, die anderen warten in der Liste. Sie behält die
   100 neuesten, ältere werden geschlossen. Die Glocke zeigt die Zahl
   und öffnet die Benachrichtigungszentrale (rechts oben, Liste zum Scrollen, „Alle löschen“); ein Klick hinein und
@@ -244,6 +249,7 @@ Klick auf eine Zeile.
 ein kaputtes: Filter und Enter speichern, Wallpaper und Theme folgen; Start auf dem Bild in Gebrauch, das kaputte wird
 abgelehnt, keine Treffer, Escape, Klick daneben, Klick auf Nachbar und gewähltes, gehaltener Pfeil endet am letzten,
 Mausrad.
+`tests/toast_bar_smoke.py`: im Cyberdeck-Stil schrumpft der Zeitbalken eines Toasts mit seiner Zeit.
 `tests/lock_screen_smoke.py`: PAM mit eigenem Dienstverzeichnis (`pam_exec`, kein echtes Konto):
 `--lock` bestätigt, Fenster und Ecken verdeckt (Aufnahme mit grim), Befehle abgewiesen; falsches
 Passwort, eine Prüfung, die mittendrin stirbt, und ein fremder Sperrer (`splice-test-client lock`) entsperren nicht,

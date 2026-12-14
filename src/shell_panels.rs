@@ -2,6 +2,8 @@
 //! whose button was clicked. A click into a panel gives it the keyboard (Escape closes it), as its window got it on
 //! demand; a button pressed anywhere but the panel and the bar closes it, as the window did when it lost the
 //! keyboard. The wheel scrolls the notification list where it is over it, else the panel's area.
+use std::time::Instant;
+
 use smithay::{backend::renderer::gles::GlesRenderer, output::Output};
 use splice_shell_protocol::{Command, NodeKind, PlayerAction};
 use splice_ui::{
@@ -16,7 +18,7 @@ use splice_ui::{
 use crate::{
     State,
     render::OutputElement,
-    shell::{Painted, ShellHit, element, paint},
+    shell::{Painted, ShellHit, faded_element, faded_in, paint},
 };
 
 pub struct OpenPanel {
@@ -33,6 +35,8 @@ pub struct OpenPanel {
     /// The audio panel shows the other outputs or microphones to choose from.
     outputs_expanded: bool,
     inputs_expanded: bool,
+    /// When it began to fade in (`None` without animations).
+    opened: Option<Instant>,
 }
 
 impl State {
@@ -43,9 +47,11 @@ impl State {
         }
         self.panel_close();
         self.tray_menu_close();
+        let opened = self.shell_fade_in(&output);
         self.shell.panel = Some(OpenPanel {
             kind,
             output,
+            opened,
             scroll: 0.0,
             list_scroll: 0.0,
             focused: false,
@@ -288,7 +294,8 @@ impl State {
     /// The panel on `output`.
     pub fn panel_elements(&self, renderer: &mut GlesRenderer, output: &Output) -> Option<OutputElement> {
         let panel = self.shell.panel.as_ref().filter(|p| &p.output == output)?;
-        element(renderer, panel.painted.as_ref()?, self.panel_origin()?, output.current_scale().fractional_scale())
+        let alpha = faded_in(panel.opened, Instant::now());
+        faded_element(renderer, panel.painted.as_ref()?, self.panel_origin()?, output.current_scale().fractional_scale(), alpha)
     }
 
     /// The panel at the pointer.

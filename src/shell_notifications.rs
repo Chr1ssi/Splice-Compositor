@@ -5,14 +5,31 @@
 //! Toasts are at most four. One hides after its own timeout, or after 4 seconds (low urgency) or 7 seconds
 //! (else) without one; with a timeout of 0 it stays. The pointer over a toast holds it, and its time starts
 //! over when the pointer leaves (a QML `Timer` that stops and runs again). While a game shows fullscreen only
-//! critical notifications pop up; the rest wait in the list. A hidden toast stays in the list.
+//! critical notifications pop up; the rest wait in the list. A hidden toast stays in the list. In the cyberdeck
+//! style a thin bar along a toast's bottom shows the time it has left.
 use std::time::{Duration, Instant};
 
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::{
+    backend::renderer::{
+        element::{Id, Kind, solid::SolidColorRenderElement, utils::CropRenderElement},
+        utils::CommitCounter,
+    },
+    reexports::calloop::timer::{TimeoutAction, Timer},
+    utils::{Physical, Rectangle},
+};
 use splice_shell_protocol::{Command, Notification, Urgency};
-use splice_ui::{markup, notifications::NotificationView, scene::Picture};
+use splice_ui::{
+    Shape, markup,
+    notices::NoticeTarget,
+    notifications::{CardTarget, NotificationView, TIME_BAR_ALPHA, time_bar},
+    scene::Picture,
+};
 
-use crate::{State, shell::ShellHit};
+use crate::{
+    State,
+    render::OutputElement,
+    shell::{FRAME, Painted, ShellHit},
+};
 
 const MAX_TOASTS: usize = 4;
 /// The list keeps the newest; older ones are dismissed (an app that never closes its own would grow it for good).
@@ -28,6 +45,8 @@ struct Toast {
     id: u32,
     /// When it hides; `None` while the pointer holds it or if it stays.
     deadline: Option<Instant>,
+    /// Its time bar's, which the damage tracking follows from frame to frame.
+    bar: Id,
 }
 
 #[derive(Default)]
@@ -40,6 +59,8 @@ pub struct Notes {
     held: Option<u32>,
     /// Tells the timer for the next toast to hide apart from earlier ones.
     timer: u64,
+    /// The timer that redraws the toasts' time bars runs.
+    ticking: bool,
 }
 
 impl Note {
@@ -77,7 +98,7 @@ impl State {
             let pops_up = !gaming || note.urgency == Urgency::Critical;
             if pops_up {
                 let deadline = note.interval().map(|interval| Instant::now() + interval);
-                notes.toasts.insert(0, Toast { id: note.view.id, deadline });
+                notes.toasts.insert(0, Toast { id: note.view.id, deadline, bar: Id::new() });
                 notes.toasts.truncate(MAX_TOASTS);
             }
             notes.list.insert(0, note);
@@ -177,6 +198,70 @@ impl State {
         if let Err(error) = registered {
             tracing::warn!("toasts cannot time out: {}", error.error);
         }
+        self.toast_bars_tick();
+    }
+
+    /// The cyberdeck's toasts show their time left: redraw them every frame while one runs out.
+    fn toast_bars_tick(&mut self) {
+        if self.shell.notes.ticking || !self.toast_bars_run() {
+            return;
+        }
+        let ticker = self.loop_handle.insert_source(Timer::from_duration(FRAME), |_, _, state: &mut State| {
+            if let Some((output, _, _)) = &state.shell.notices {
+                let output = output.clone();
+                state.queue_redraw_output(&output);
+            }
+            if state.toast_bars_run() {
+                TimeoutAction::ToDuration(FRAME)
+            } else {
+                state.shell.notes.ticking = false;
+                TimeoutAction::Drop
+            }
+        });
+        match ticker {
+            Ok(_) => self.shell.notes.ticking = true,
+            Err(error) => tracing::warn!("the toasts cannot show their time: {}", error.error),
+        }
+    }
+
+    /// A toast's time runs out, and the cyberdeck shows it.
+    fn toast_bars_run(&self) -> bool {
+        self.shell.theme.shape == Shape::Chamfer && self.shell.notes.toasts.iter().any(|t| t.deadline.is_some())
+    }
+
+    /// The time bars of the toasts in the column `painted`, which shows at `origin` (logical) on an output at `scale`.
+    pub fn toast_bar_elements(&self, painted: &Painted<NoticeTarget>, origin: (f64, f64), scale: f64) -> Vec<OutputElement> {
+        let theme = &self.shell.theme;
+        if theme.shape != Shape::Chamfer {
+            return Vec::new();
+        }
+        let notes = &self.shell.notes;
+        let now = Instant::now();
+        // Premultiplied; a critical toast's in the alert color, as its edge.
+        let color_of = |color: splice_ui::Color| {
+            let alpha = TIME_BAR_ALPHA * f32::from(color.a) / 255.0;
+            let channel = |value: u8| f32::from(value) / 255.0 * alpha;
+            [channel(color.r), channel(color.g), channel(color.b), alpha]
+        };
+        let physical = |value: f64| (value * scale).round() as i32;
+        notes
+            .toasts
+            .iter()
+            .filter_map(|toast| {
+                let deadline = toast.deadline?;
+                let note = notes.list.iter().find(|n| n.view.id == toast.id)?;
+                let interval = note.interval()?;
+                let color = color_of(if note.view.critical { theme.alert } else { theme.accent });
+                let card = painted.scene.target_rect(&NoticeTarget::Toast(CardTarget::Card(toast.id)))?;
+                let bar =
+                    time_bar(card, deadline.saturating_duration_since(now).as_secs_f32() / interval.as_secs_f32(), note.view.critical);
+                let (x, y) = (physical(origin.0 + f64::from(bar.x)), physical(origin.1 + f64::from(bar.y)));
+                let (right, bottom) = (physical(origin.0 + f64::from(bar.right())), physical(origin.1 + f64::from(bar.bottom())));
+                let area = Rectangle::<i32, Physical>::new((x, y).into(), (right - x, bottom - y).into());
+                let element = SolidColorRenderElement::new(toast.bar.clone(), area, CommitCounter::default(), color, Kind::Unspecified);
+                CropRenderElement::from_element(element, scale, area).map(OutputElement::from)
+            })
+            .collect()
     }
 
     /// The user closed a notification (its card's "×").

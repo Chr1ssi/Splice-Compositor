@@ -32,6 +32,8 @@ opacity = 0.92
   berechnet, wenn sich das Wallpaper ändert. Ein Fenster ist durchsichtig, wenn seine Deckkraft
   (`window_opacity`, Regel, `inactive_opacity` ohne Fokus) unter 1 liegt und es kein Video ist.
 - **Wallpaper-Wechsel**: Mit `animation_ms` > 0 blendet ein neues Wallpaper in 600 ms über das alte (ease-out).
+- **Shell**: Mit `animation_ms` > 0 blenden Panels, Launcher, Tray-Menüs und das Ausschaltmenü (samt Abdunkelung)
+  in 120 ms ein (ease-out); geschlossen verschwinden sie sofort.
   Dasselbe Bild für eine andere Monitorgröße ersetzt das alte ohne Überblendung. Wechselt man mitten in der
   Überblendung, verschwindet das auslaufende Bild sofort. Der Blur zeigt während der Überblendung noch das
   alte Wallpaper und springt danach um.

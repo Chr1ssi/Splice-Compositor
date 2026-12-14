@@ -10,6 +10,23 @@ use crate::{
     theme::CARD_RADIUS,
 };
 
+/// The height of the cyberdeck's bar along a toast's bottom that shows how long it stays.
+const TIME_BAR_HEIGHT: f32 = 2.0;
+/// Its opacity (of the accent).
+pub const TIME_BAR_ALPHA: f32 = 0.6;
+
+/// The cyberdeck's bar along the bottom of a toast's `card`, as long as the `left` part of its time (1.0 to 0.0) and
+/// short of the cut corner at the bottom right. It lies on a toast's hairline, but within a critical one's red edge,
+/// which would hide it.
+pub fn time_bar(card: Rect, left: f32, critical: bool) -> Rect {
+    let edge = if critical { CRITICAL_EDGE } else { 0.0 };
+    let length = (card.w - 2.0 * edge - crate::paint::chamfer_of(CARD_RADIUS)) * left.clamp(0.0, 1.0);
+    Rect::new(card.x + edge, card.bottom() - edge - TIME_BAR_HEIGHT, length, TIME_BAR_HEIGHT)
+}
+
+/// The width of a critical card's edge.
+const CRITICAL_EDGE: f32 = 2.0;
+
 /// A notification as the cards show it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NotificationView {
@@ -130,7 +147,7 @@ pub fn card(
     // A card in the center sits on the panel's glass; a toast floats, so it needs an edge. The cyberdeck keeps its
     // accent for what is selected and marks a critical card in the alert color.
     let critical = if theme.shape == Shape::Chamfer { theme.alert } else { theme.accent };
-    let border = if view.critical { Some((2.0, critical)) } else { compact.then(|| (1.0, theme.glass_border())) };
+    let border = if view.critical { Some((CRITICAL_EDGE, critical)) } else { compact.then(|| (1.0, theme.glass_border())) };
     nodes.insert(0, Node::Rect { rect: Rect::new(0.0, 0.0, width, height), radius: CARD_RADIUS, fill, border });
     targets.insert(0, (Rect::new(0.0, 0.0, width, height), CardTarget::Card(id)));
     Card { height, nodes, targets }
@@ -287,6 +304,16 @@ mod tests {
         };
         assert_eq!(border(&deck), Some((2.0, deck.alert)));
         assert_eq!(border(&plain), Some((2.0, plain.accent)));
+    }
+
+    #[test]
+    fn the_time_bar_runs_along_the_bottom_short_of_the_cut_corner() {
+        let card = Rect::new(0.0, 50.0, 390.0, 100.0);
+        assert_eq!(time_bar(card, 1.0, false), Rect::new(0.0, 148.0, 384.0, 2.0));
+        assert_eq!(time_bar(card, 0.5, false).w, 192.0);
+        assert_eq!(time_bar(card, -1.0, false).w, 0.0);
+        // Within a critical card's edge.
+        assert_eq!(time_bar(card, 1.0, true), Rect::new(2.0, 146.0, 380.0, 2.0));
     }
 
     #[test]
