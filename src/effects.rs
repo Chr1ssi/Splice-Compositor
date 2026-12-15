@@ -134,8 +134,8 @@ void main() {{
 }
 
 /// The ring of a window's border. In the cyberdeck style the element reaches `pad` pixels beyond the frame, and
-/// there, at the top right and bottom left corners, sit brackets: an L of the border's width and `arm` long,
-/// `gap` away from the frame.
+/// there, at the top right and bottom left corners of the focused window (`brackets`), sit brackets: an L of the
+/// border's width and `arm` long, `gap` away from the frame.
 fn ring_shader() -> String {
     format!(
         "{PRECISION}
@@ -149,6 +149,7 @@ uniform float deck;
 uniform float pad;
 uniform float gap;
 uniform float arm;
+uniform float brackets;
 {ROUNDED_SDF}
 float bar(vec2 p, vec2 from, vec2 to) {{
     vec2 c = (from + to) * 0.5;
@@ -168,7 +169,7 @@ void main() {{
     float outer = corner_box(p, hs, deck > 0.5 ? radius + {CHAMFER_OUTWARD} * border : radius + border, deck);
     float inner = corner_box(p, hs - vec2(border), radius, deck);
     float m = clamp(0.5 - outer, 0.0, 1.0) * clamp(0.5 + inner, 0.0, 1.0);
-    if (deck > 0.5) {{
+    if (deck > 0.5 && brackets > 0.5) {{
         vec2 k = vec2(hs.x, -hs.y);
         m = max(m, max(bracket(p, k), bracket(-p, k)));
     }}
@@ -290,6 +291,7 @@ pub fn compile(renderer: &mut GlesRenderer) -> Result<Shaders, GlesError> {
             UniformName::new("pad", UniformType::_1f),
             UniformName::new("gap", UniformType::_1f),
             UniformName::new("arm", UniformType::_1f),
+            UniformName::new("brackets", UniformType::_1f),
         ],
     )?;
     let shadow = renderer.compile_custom_pixel_shader(
@@ -321,7 +323,8 @@ pub fn compile(renderer: &mut GlesRenderer) -> Result<Shaders, GlesError> {
 }
 
 /// Uniforms of the ring around a window frame (physical pixels, `scale` per logical one; premultiplied color).
-pub fn ring_uniforms(color: [f32; 4], border: f32, radius: f32, corners: Corners, scale: f32) -> Vec<Uniform<'static>> {
+/// `brackets`: the cyberdeck's brackets stand around it (the focused window).
+pub fn ring_uniforms(color: [f32; 4], border: f32, radius: f32, corners: Corners, brackets: bool, scale: f32) -> Vec<Uniform<'static>> {
     let [r, g, b, a] = color;
     let gap = BRACKET_GAP as f32 * scale;
     vec![
@@ -332,6 +335,7 @@ pub fn ring_uniforms(color: [f32; 4], border: f32, radius: f32, corners: Corners
         Uniform::new("pad", if corners == Corners::Chamfer { border + gap } else { 0.0 }),
         Uniform::new("gap", gap),
         Uniform::new("arm", BRACKET_ARM * scale),
+        Uniform::new("brackets", if brackets { 1.0f32 } else { 0.0 }),
     ]
 }
 

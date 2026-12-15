@@ -1,6 +1,7 @@
 """The cyberdeck style's window frames: the top left and bottom right corners are cut instead of rounded, brackets
-stand outside the top right and bottom left corners, and the shadow becomes a glow in the border's color. The default
-style keeps its rounded corners and black shadows. Checked with grim against the nested compositor.
+stand outside the top right and bottom left corners of the focused window, and the shadow becomes a glow in the
+border's color around it (other windows get neither). The default style keeps its rounded corners and black shadows.
+Checked with grim against the nested compositor.
 
 Run from the repository root with $DISPLAY set: PYTHONPATH=tests python3 tests/frames_smoke.py
 """
@@ -64,4 +65,18 @@ assert glow["side"][2] - glow["side"][0] > BACKGROUND[2] - BACKGROUND[0] + 6, gl
 comp, shadow = look("default", "corner_radius = 20\nshadow = 24\n")
 assert comp.stop()
 assert sum(shadow["side"]) < sum(BACKGROUND), shadow
+
+# Two windows side by side (24 to 628 and 652 to 1256); the newer, on the right, has the focus: it alone has the
+# brackets and the glow.
+comp = Compositor(config='[appearance]\nstyle = "cyberdeck"\n' + GAPS + "[effects]\ncorner_radius = 20\nshadow = 24\n", windows=2)
+try:
+    time.sleep(3)
+    names = ["other bracket", "focused bracket", "beside the other", "beside the focused"]
+    two = dict(zip(names, pixels(comp, [(631, 30), (1259, 30), (18, 400), (1262, 400)])))
+finally:
+    comp.stop()
+print(two)
+assert two["other bracket"] == BACKGROUND and two["beside the other"] == BACKGROUND, two
+assert two["focused bracket"] != BACKGROUND, two
+assert two["beside the focused"][2] - two["beside the focused"][0] > BACKGROUND[2] - BACKGROUND[0] + 6, two
 print("frames OK")

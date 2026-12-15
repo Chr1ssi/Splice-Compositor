@@ -27,7 +27,10 @@ use smithay::wayland::seat::WaylandFocus;
 
 pub type WindowId = u64;
 
-pub type RingKey = (Rectangle<i32, Logical>, i32, i32, [f32; 4], crate::effects::Corners);
+/// What a shadow was drawn for: its area, spread, radius, strength and tint, and corners.
+pub type ShadowKey = (Rectangle<i32, Logical>, i32, i32, [f32; 4], crate::effects::Corners);
+/// What a ring was drawn for: its area, border, radius, color, corners and whether it has the brackets.
+pub type RingKey = (Rectangle<i32, Logical>, i32, i32, [f32; 4], crate::effects::Corners, bool);
 
 pub struct Managed {
     pub id: WindowId,
@@ -67,7 +70,7 @@ pub struct Managed {
     /// When the window (re)appeared, for fading in.
     pub shown: Option<std::time::Instant>,
     pub last_monitor: Option<usize>,
-    pub shadow: Option<(smithay::backend::renderer::gles::element::PixelShaderElement, RingKey)>,
+    pub shadow: Option<(smithay::backend::renderer::gles::element::PixelShaderElement, ShadowKey)>,
     pub ring: Option<(smithay::backend::renderer::gles::element::PixelShaderElement, RingKey)>,
     /// Floating state to restore when leaving the scratchpad.
     pub scratchpad_floating: Option<bool>,
@@ -842,6 +845,7 @@ impl State {
         let corners = crate::effects::Corners::of(self.config.appearance.style);
         let rounded = radius > 0 && self.ensure_effect_shaders(renderer);
         let ring_shader = self.effect_shaders.as_ref().map(|s| s.ring.clone());
+        let focused = self.desktop.focused();
         let monitors: Vec<Option<usize>> = self.desktop.windows.iter().map(|m| self.monitor_of_window(m)).collect();
         // Nothing may show beyond the edge of the output it belongs to.
         let visible_area = Rectangle::<i32, Physical>::from_size(geo.size.to_physical_precise_round(scale));
@@ -870,8 +874,10 @@ impl State {
                 let (border, radius) = ((f64::from(b) * scale) as f32, (f64::from(radius) * scale) as f32);
                 let [r, g, bl, a] = m.border_color;
                 let color = [r, g, bl, a * fade];
-                let key = (area, (border * 64.0) as i32, (radius * 64.0) as i32, color, corners);
-                let uniforms = || crate::effects::ring_uniforms(color, border, radius, corners, scale as f32);
+                // The brackets mark the focused window alone.
+                let brackets = focused == Some(m.id);
+                let key = (area, (border * 64.0) as i32, (radius * 64.0) as i32, color, corners, brackets);
+                let uniforms = || crate::effects::ring_uniforms(color, border, radius, corners, brackets, scale as f32);
                 match &mut m.ring {
                     Some((_, old)) if *old == key => {}
                     Some((element, old)) => {
@@ -945,13 +951,14 @@ impl State {
             } else {
                 0.0
             };
-            // The cyberdeck's glow takes the window's border color, strongest around the focused window.
+            // The cyberdeck's glow takes the window's border color, around the focused window alone.
             let (tint, level) = match corners {
                 crate::effects::Corners::Round => ([0.0; 3], 0.5),
-                crate::effects::Corners::Chamfer => {
+                crate::effects::Corners::Chamfer if focused == Some(m.id) => {
                     let [r, g, bl, _] = m.border_color;
-                    ([r, g, bl], if focused == Some(m.id) { 0.6 } else { 0.2 })
+                    ([r, g, bl], 0.6)
                 }
+                crate::effects::Corners::Chamfer => continue,
             };
             let strength = level * m.fade(anim_ms);
             let key = (area, (spread * 64.0) as i32, (radius * 64.0) as i32, [strength, tint[0], tint[1], tint[2]], corners);
