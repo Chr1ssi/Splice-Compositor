@@ -1,4 +1,4 @@
-//! The command center's content, on three pages. The main page: tiles that switch Bluetooth and the night light
+//! The command center's content, on three pages. The main page: a tile that switches Bluetooth, the night light
 //! (off, on, following the sun), the ways to the other pages, the local IPv4 addresses (a click copies one) and the
 //! way to the settings app. The Bluetooth page: the devices to connect, disconnect or pair, with a search for new
 //! ones. The wallpaper page: the particles for the current wallpaper and how often it glitches.
@@ -58,6 +58,8 @@ pub struct ControlModel {
     pub page: ControlPage,
     pub adapter: Option<AdapterView>,
     pub night_light: NightLight,
+    /// Following the sun can be chosen (`night_light.location` is set).
+    pub night_light_sun: bool,
     /// The current wallpaper's particles, by their button: 0 none, 1 dust, 2 rain, 3 snow. Without a wallpaper
     /// picture there is nothing to choose and no wallpaper page.
     pub particles: Option<usize>,
@@ -72,8 +74,8 @@ pub struct ControlModel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlTarget {
     Bluetooth,
-    /// Off, on, following the sun, off.
-    NightLight,
+    /// Choose this night light.
+    NightLight(NightLight),
     /// Open this page.
     Page(ControlPage),
     /// Back to the main page.
@@ -137,29 +139,36 @@ fn button(content: &mut Content, theme: &Theme, rect: Rect, text: &str, enabled:
     }
 }
 
-/// A row of buttons at `y` across `width`, the `current` one marked; returns its height.
+/// A row of buttons (name, whether it can be chosen) at `y` across `width`, the `current` one marked; returns its
+/// height.
 #[allow(clippy::too_many_arguments)]
 fn segments(
     content: &mut Content,
     theme: &Theme,
     y: f32,
     width: f32,
-    names: &[&str],
+    buttons: &[(&str, bool)],
     current: usize,
     target: impl Fn(usize) -> ControlTarget,
     hover: Option<&PanelTarget>,
 ) -> f32 {
-    let button_w = (width - (names.len() - 1) as f32 * SPACING) / names.len() as f32;
-    for (index, name) in names.iter().enumerate() {
+    let button_w = (width - (buttons.len() - 1) as f32 * SPACING) / buttons.len() as f32;
+    for (index, &(name, enabled)) in buttons.iter().enumerate() {
         let rect = Rect::new(index as f32 * (button_w + SPACING), y, button_w, BUTTON_HEIGHT);
         let target = PanelTarget::Control(target(index));
         let mut scene: Scene<()> = Scene::new(rect.w, 0.0);
-        button_shape(&mut scene, theme, rect, name, false, index == current, false, hover == Some(&target));
-        content.nodes.extend(scene.nodes);
-        content.target(rect, target);
+        button_shape(&mut scene, theme, rect, name, false, index == current, false, enabled && hover == Some(&target));
+        let fade = if enabled { 1.0 } else { 0.45 };
+        content.nodes.extend(scene.nodes.into_iter().map(|node| node.faded(fade)));
+        if enabled {
+            content.target(rect, target);
+        }
     }
     BUTTON_HEIGHT
 }
+
+/// The night lights of the main page's buttons, in their order.
+const NIGHT_LIGHTS: [NightLight; 3] = [NightLight::Off, NightLight::On, NightLight::Sun];
 
 /// A row that leads somewhere (a page, the settings app): icon, text, what is there now (right), a chevron.
 #[allow(clippy::too_many_arguments)]
@@ -266,17 +275,8 @@ fn main_page(
         Some(_) if connected > 0 => language.trf("%1 verbunden", &[&connected.to_string()]),
         Some(_) => tr("An").to_owned(),
     };
-    let night = match model.night_light {
-        NightLight::Off => tr("Aus"),
-        NightLight::On => tr("An"),
-        NightLight::Sun => tr("Sonnenstand"),
-    };
-    let night_on = model.night_light != NightLight::Off;
-    let tiles = [
-        (bluetooth_icon, "Bluetooth", bluetooth_detail.clone(), bluetooth_on, model.adapter.is_some(), ControlTarget::Bluetooth),
-        ("󰖔", tr("Nachtlicht"), night.to_owned(), night_on, true, ControlTarget::NightLight),
-    ];
-    let tile_width = (width - 10.0) / 2.0;
+    let tiles = [(bluetooth_icon, "Bluetooth", bluetooth_detail.clone(), bluetooth_on, model.adapter.is_some(), ControlTarget::Bluetooth)];
+    let tile_width = (width - 10.0 * (tiles.len() - 1) as f32) / tiles.len() as f32;
     for (index, (icon, title, detail, active, available, target)) in tiles.into_iter().enumerate() {
         let rect = Rect::new(index as f32 * (tile_width + 10.0), 0.0, tile_width, TILE_HEIGHT);
         let fill = if active {
@@ -323,6 +323,13 @@ fn main_page(
         }
     }
     let mut y = TILE_HEIGHT + SECTION_SPACING;
+
+    // The night light: a button per mode, following the sun only with a location.
+    y += content.heading(theme, measure, y, width, tr("Nachtlicht")) + SPACING;
+    let buttons = [(tr("Aus"), true), (tr("An"), true), (tr("Sonnenstand"), model.night_light_sun)];
+    let current = NIGHT_LIGHTS.iter().position(|&mode| mode == model.night_light).unwrap_or(0);
+    y += segments(content, theme, y, width, &buttons, current, |index| ControlTarget::NightLight(NIGHT_LIGHTS[index]), hover);
+    y += SECTION_SPACING;
 
     // The ways to the other pages: Bluetooth's devices with an adapter, the wallpaper with a picture.
     let mut rows = Vec::new();
@@ -487,11 +494,13 @@ fn wallpaper_page(
     let mut y = back_row(content, theme, measure, width, "Wallpaper", hover) + SPACING;
     if let Some(particles) = model.particles {
         y += content.heading(theme, measure, y, width, tr("Partikel für dieses Wallpaper")) + SPACING;
-        y += segments(content, theme, y, width, &particle_names(language), particles, ControlTarget::Particles, hover);
+        let buttons = particle_names(language).map(|name| (name, true));
+        y += segments(content, theme, y, width, &buttons, particles, ControlTarget::Particles, hover);
         y += SECTION_SPACING;
     }
     y += content.heading(theme, measure, y, width, "Glitch") + SPACING;
-    y + segments(content, theme, y, width, &glitch_names(language), model.glitch, ControlTarget::Glitch, hover)
+    let buttons = glitch_names(language).map(|name| (name, true));
+    y + segments(content, theme, y, width, &buttons, model.glitch, ControlTarget::Glitch, hover)
 }
 
 #[cfg(test)]
@@ -524,9 +533,10 @@ mod tests {
         let content = content(&ControlModel::default(), None, &theme(), &mut Mono, 360.0, Language::German);
         let texts = texts(&content);
         assert!(texts.contains(&"Kein Adapter".into()) && texts.contains(&"Keine Verbindung".into()), "{texts:?}");
-        assert!(!has(&content, ControlTarget::Bluetooth) && has(&content, ControlTarget::NightLight));
+        assert!(!has(&content, ControlTarget::Bluetooth) && has(&content, ControlTarget::NightLight(NightLight::On)));
         assert!(!texts.contains(&"Geräte".into()));
-        assert_eq!(content.targets[0].0, Rect::new(175.0 + 10.0, 0.0, 175.0, TILE_HEIGHT));
+        // Without a location there is no following the sun.
+        assert!(!has(&content, ControlTarget::NightLight(NightLight::Sun)));
     }
 
     #[test]
@@ -539,6 +549,7 @@ mod tests {
                 devices: vec![device("Kopfhörer", true, true, None), device("Lautsprecher", false, false, Some(DeviceBusy::Pairing))],
             }),
             night_light: NightLight::Sun,
+            night_light_sun: true,
             addresses: vec![("eno1".into(), "192.168.1.23".into())],
             copied: Some("192.168.1.23".into()),
             ..ControlModel::default()
@@ -562,18 +573,20 @@ mod tests {
     }
 
     #[test]
-    fn the_night_light_tile_says_its_mode() {
-        for (mode, text) in [(NightLight::Off, "Off"), (NightLight::On, "On"), (NightLight::Sun, "Follows the sun")] {
-            let content = content(
-                &ControlModel { night_light: mode, ..ControlModel::default() },
-                None,
-                &theme(),
-                &mut Mono,
-                360.0,
-                Language::English,
-            );
-            assert!(texts(&content).contains(&text.into()), "{text} for {mode:?}");
-        }
+    fn the_night_light_is_a_row_of_three_with_the_mode_marked() {
+        let model = ControlModel { night_light: NightLight::Sun, night_light_sun: true, ..ControlModel::default() };
+        let content = content(&model, None, &theme(), &mut Mono, 360.0, Language::English);
+        let rects: Vec<Rect> = NIGHT_LIGHTS
+            .iter()
+            .map(|&mode| content.targets.iter().find(|(_, t)| *t == PanelTarget::Control(ControlTarget::NightLight(mode))).unwrap().0)
+            .collect();
+        assert!(rects.iter().all(|r| r.y == rects[0].y && r.y >= TILE_HEIGHT) && rects[2].right() <= 360.0 + 0.01, "{rects:?}");
+        // The marked one is bold in the accent color.
+        let marked = content.nodes.iter().find_map(|n| match n {
+            Node::Label { text, style, .. } if style.bold && ["Off", "On", "By the sun"].contains(&text.as_str()) => Some(text.clone()),
+            _ => None,
+        });
+        assert_eq!(marked.as_deref(), Some("By the sun"));
     }
 
     #[test]

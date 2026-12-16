@@ -85,7 +85,7 @@ durchsucht cosmic-text jede Schrift des gesuchten Gewichts und behält sie im Sp
   Medien und Kalender), eins zur Zeit; ein Klick hinein gibt ihm die Tastatur (Escape schließt), ein Klick daneben
   schließt es, das Mausrad scrollt es, wenn der Monitor zu niedrig ist.
 - **Commandcenter**, drei Seiten, damit die erste kurz bleibt:
-  - *Hauptseite*: Kacheln für Bluetooth (an/aus) und Nachtlicht, darunter die Wege zu den beiden anderen Seiten
+  - *Hauptseite*: eine Kachel für Bluetooth (an/aus), die Nachtlicht-Knöpfe, darunter die Wege zu den beiden anderen Seiten
     („Geräte“ nur mit Bluetooth-Adapter, „Wallpaper“ nur mit einem Wallpaper-Bild, jeweils mit dem aktuellen Stand
     rechts), die lokalen IPv4-Adressen (alle fünf Sekunden über `ip`, solange das Panel offen ist; ein Klick kopiert
     eine mit `wl-copy`) und „Einstellungen“, das `splice-settings` (aus dem `PATH`) startet und das Panel schließt.
@@ -94,10 +94,10 @@ durchsucht cosmic-text jede Schrift des gesuchten Gewichts und behält sie im Sp
   - *Wallpaper*: Partikel für das aktuelle Wallpaper und wie oft es glitcht (siehe
     [Bewegtes Wallpaper](effects.md#bewegtes-wallpaper)).
 
-  Die obere Zeile einer Seite führt zurück; jedes Öffnen des Panels beginnt auf der Hauptseite. Die Nachtlicht-Kachel
-  schaltet reihum Aus → An → Sonnenstand → Aus: „An“ hält `gammastep -O 4000` am Laufen, „Sonnenstand“ folgt der Sonne
+  Die obere Zeile einer Seite führt zurück; jedes Öffnen des Panels beginnt auf der Hauptseite. Das Nachtlicht hat
+  drei Knöpfe, Aus, An und Sonnenstand: „An“ hält `gammastep -O 4000` am Laufen, „Sonnenstand“ folgt der Sonne
   am Ort aus `[night_light] location = "LAT:LON"` (`gammastep -l … -t 6500:4000`: tagsüber neutral, nachts warm).
-  Ohne `location` gibt es „Sonnenstand“ nicht; ein gespeichertes „Sonnenstand“ läuft dann als „An“. Die Wahl steht in
+  Ohne `location` ist „Sonnenstand“ ausgegraut; ein gespeichertes „Sonnenstand“ läuft dann als „An“. Die Wahl steht in
   `$XDG_STATE_HOME/splice/night-light` (`off`, `on`, `auto`); ein „1“ von früher heißt „Sonnenstand“, wenn ein Ort
   eingestellt ist, sonst „An“.
 - **Audio-Panel**: Standardausgang und -mikrofon mit Regler (ziehen) und Prozentknopf (stumm), die übrigen zeigt und

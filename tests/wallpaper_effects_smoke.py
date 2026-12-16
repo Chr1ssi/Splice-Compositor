@@ -54,7 +54,7 @@ assert comp.stop()
 # The command center chooses the particles of this wallpaper; the choice outlasts the session.
 # Where its targets are on 1280x800 (with the bar's gear left of the bell, the volume showing "—", no Bluetooth).
 CONTROL_BUTTON = (1134, 22)
-WALLPAPER_ROW = (1072, 218)  # on the main page, the only way to another page here
+WALLPAPER_ROW = (1072, 284)  # on the main page, below the night light, the only way to another page here
 # On the wallpaper page:
 OFF_BUTTON = (935, 185)
 RAIN_BUTTON = (1117, 185)

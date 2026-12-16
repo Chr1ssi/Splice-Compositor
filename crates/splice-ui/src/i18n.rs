@@ -140,7 +140,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ("Selten", "Rare"),
     ("Sitzung startet …", "Starting session …"),
     ("Sitzung und System", "Session and system"),
-    ("Sonnenstand", "Follows the sun"),
+    ("Sonnenstand", "By the sun"),
     ("Sperren", "Lock"),
     ("Staub", "Dust"),
     ("Stumm", "Muted"),

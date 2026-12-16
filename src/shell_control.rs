@@ -65,15 +65,6 @@ fn night_light_token(mode: NightLight) -> &'static str {
     }
 }
 
-/// What a click on the night light tile switches to: off, on, following the sun (only with a location), off.
-pub fn next_night_light(mode: NightLight, located: bool) -> NightLight {
-    match mode {
-        NightLight::Off => NightLight::On,
-        NightLight::On if located => NightLight::Sun,
-        NightLight::On | NightLight::Sun => NightLight::Off,
-    }
-}
-
 /// `ip -4 -o addr show scope global`: "2: eno1    inet 192.168.178.56/24 brd … scope global …".
 pub fn parse_addresses(text: &str) -> Vec<(String, String)> {
     text.lines()
@@ -97,8 +88,12 @@ impl State {
         }
     }
 
-    /// The night light tile: switch, and keep the choice for the next login.
+    /// A night light button: switch, and keep the choice for the next login.
     fn night_light_set(&mut self, mode: NightLight) {
+        // Starting gammastep again for the mode it runs would flicker the screen.
+        if mode == self.shell.control.night_light {
+            return;
+        }
         self.shell.control.night_light = mode;
         if let Some(file) = night_light_file() {
             let written = file
@@ -251,10 +246,7 @@ impl State {
                     self.services_send(Command::BluetoothPower { on: !adapter.powered });
                 }
             }
-            ControlTarget::NightLight => {
-                let located = self.config.night_light.location.is_some();
-                self.night_light_set(next_night_light(self.shell.control.night_light, located));
-            }
+            ControlTarget::NightLight(mode) => self.night_light_set(mode),
             ControlTarget::Page(page) => self.control_page_set(page),
             ControlTarget::Back => self.control_page_set(ControlPage::Main),
             ControlTarget::Glitch(index) => self.wallpaper_glitch_choose(index),
@@ -303,6 +295,7 @@ impl State {
             page,
             adapter,
             night_light: control.night_light,
+            night_light_sun: self.config.night_light.location.is_some(),
             particles,
             glitch: self.wallpaper_glitch_shown(),
             addresses: control.addresses.clone(),
@@ -334,7 +327,7 @@ fn adapter_view(bluetooth: &Bluetooth) -> AdapterView {
 mod tests {
     #[test]
     fn the_night_light_keeps_following_the_sun_after_the_modes_came() {
-        use super::{NightLight, next_night_light, parse_night_light};
+        use super::{NightLight, parse_night_light};
         // "1" from before the modes followed the sun when a location was set.
         assert_eq!(parse_night_light("1\n", true), NightLight::Sun);
         assert_eq!(parse_night_light("1\n", false), NightLight::On);
@@ -342,11 +335,6 @@ mod tests {
         assert_eq!(parse_night_light("on\n", true), NightLight::On);
         assert_eq!(parse_night_light("auto\n", false), NightLight::Sun);
         assert_eq!(parse_night_light("", true), NightLight::Off);
-        // Without a location the tile skips the sun.
-        assert_eq!(next_night_light(NightLight::Off, true), NightLight::On);
-        assert_eq!(next_night_light(NightLight::On, true), NightLight::Sun);
-        assert_eq!(next_night_light(NightLight::Sun, true), NightLight::Off);
-        assert_eq!(next_night_light(NightLight::On, false), NightLight::Off);
     }
 
     #[test]

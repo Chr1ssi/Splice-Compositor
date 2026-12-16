@@ -1,6 +1,6 @@
 """The built-in shell's command center against a stand-in for BlueZ (tests/fake_bluez.py on a private system bus) and
 stand-ins for gammastep, ip, wl-copy and splice-settings: Bluetooth on, then on its page connect, search, pair (trusted
-first), back to copy the address, the night light on, following the sun and off and remembered, the settings app
+first), back to copy the address, the night light's buttons on, following the sun and off and remembered, the settings app
 started from the panel, and a night light saved before the modes ("1") starts following the sun with the session.
 
 Needs dbus-daemon, python3 with dbus and gi, and `cargo build --workspace`. Run from the repository root with $DISPLAY set:
@@ -21,11 +21,11 @@ except ImportError:
 
 # Where the panel's targets are on 1280x800 (each lies well inside its row or tile, so a line a pixel higher or
 # lower in another font does not matter). The main page:
-BLUETOOTH_TILE = (986, 143)
-NIGHT_TILE = (1171, 143)
-DEVICES_ROW = (1072, 218)  # the way to the Bluetooth page (no wallpaper here, so the only one)
-ADDRESS_ROW = (1072, 311)
-SETTINGS_ROW = (1072, 380)
+BLUETOOTH_TILE = (1072, 140)
+NIGHT_OFF, NIGHT_ON, NIGHT_SUN = (950, 227), (1072, 227), (1194, 227)
+DEVICES_ROW = (1072, 284)  # the way to the Bluetooth page (no wallpaper here, so the only one)
+ADDRESS_ROW = (1072, 377)
+SETTINGS_ROW = (1072, 446)
 # The Bluetooth page:
 BACK_ROW = (950, 124)
 SEARCH_BUTTON = (1210, 161)
@@ -114,16 +114,16 @@ try:
     assert wait(lambda: "copy 192.168.1.23" in recorded()), recorded()
     print("address OK")
 
-    # The night light tile goes on, follows the sun, goes off: gammastep runs while it is on, and the choice is kept.
+    # The night light's buttons: on, following the sun, off. gammastep runs while it is on, and the choice is kept.
     sun = f"gammastep -m wayland -l {LOCATION} -t 6500:4000"
-    click(*NIGHT_TILE)
+    click(*NIGHT_ON)
     assert wait(lambda: "gammastep -m wayland -O 4000" in recorded()), recorded()
     assert open(f"{state}/splice/night-light").read().strip() == "on"
-    click(*NIGHT_TILE)
+    click(*NIGHT_SUN)
     assert wait(lambda: sun in recorded()), recorded()
     assert open(f"{state}/splice/night-light").read().strip() == "auto"
     stopped = recorded().count("gammastep stopped")
-    click(*NIGHT_TILE)
+    click(*NIGHT_OFF)
     assert wait(lambda: recorded().count("gammastep stopped") > stopped), recorded()
     assert open(f"{state}/splice/night-light").read().strip() == "off"
     # The settings row starts the settings app.
