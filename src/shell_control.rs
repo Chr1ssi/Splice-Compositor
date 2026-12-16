@@ -1,6 +1,7 @@
-//! The command center's own parts in the built-in shell: the night light (gammastep keeps the warm screen as long
-//! as it runs, the choice is kept across logins in `$XDG_STATE_HOME/splice/night-light`), the wallpaper's particles
-//! (`wallpaper_effects`), the local IPv4 addresses
+//! The command center's own parts in the built-in shell: its pages, the night light (gammastep keeps the warm
+//! screen as long as it runs, always or following the sun; the choice is kept across logins in
+//! `$XDG_STATE_HOME/splice/night-light`), the wallpaper's particles and glitches (`wallpaper_effects`), the local
+//! IPv4 addresses
 //! (asked of `ip` every five seconds while the command center is open) and copying one
 //! of them, what its clicks do, and the way to the settings app.
 use std::time::Duration;
@@ -13,7 +14,7 @@ use splice_config::Particles;
 use splice_shell_protocol::{Bluetooth, Command};
 use splice_ui::{
     bar::Panel,
-    control::{AdapterView, ControlModel, ControlTarget, DeviceBusy, DeviceView},
+    control::{AdapterView, ControlModel, ControlPage, ControlTarget, DeviceBusy, DeviceView, NightLight},
 };
 
 use crate::State;
@@ -28,7 +29,7 @@ const PARTICLES: [Particles; 4] = [Particles::None, Particles::Dust, Particles::
 
 #[derive(Default)]
 pub struct Control {
-    pub night_light: bool,
+    pub night_light: NightLight,
     /// The running gammastep and which start it was (an exit of an earlier one is no failure).
     gammastep: Option<u32>,
     starts: u64,
@@ -42,6 +43,35 @@ pub struct Control {
 
 fn night_light_file() -> Option<std::path::PathBuf> {
     Some(splice_config::state_dir()?.join("night-light"))
+}
+
+/// The saved night light: "off", "on" or "auto" (following the sun). Before there were modes the file held "1"
+/// and "0", and "1" followed the sun whenever `located` (a `night_light.location` is set).
+pub fn parse_night_light(text: &str, located: bool) -> NightLight {
+    match text.trim() {
+        "on" => NightLight::On,
+        "auto" => NightLight::Sun,
+        "1" if located => NightLight::Sun,
+        "1" => NightLight::On,
+        _ => NightLight::Off,
+    }
+}
+
+fn night_light_token(mode: NightLight) -> &'static str {
+    match mode {
+        NightLight::Off => "off",
+        NightLight::On => "on",
+        NightLight::Sun => "auto",
+    }
+}
+
+/// What a click on the night light tile switches to: off, on, following the sun (only with a location), off.
+pub fn next_night_light(mode: NightLight, located: bool) -> NightLight {
+    match mode {
+        NightLight::Off => NightLight::On,
+        NightLight::On if located => NightLight::Sun,
+        NightLight::On | NightLight::Sun => NightLight::Off,
+    }
 }
 
 /// `ip -4 -o addr show scope global`: "2: eno1    inet 192.168.178.56/24 brd … scope global …".
@@ -58,27 +88,31 @@ pub fn parse_addresses(text: &str) -> Vec<(String, String)> {
 impl State {
     /// The night light as chosen last.
     pub fn night_light_restore(&mut self) {
-        let chosen = night_light_file().and_then(|file| std::fs::read_to_string(file).ok()).is_some_and(|text| text.trim() == "1");
-        if chosen {
-            self.shell.control.night_light = true;
+        let located = self.config.night_light.location.is_some();
+        let text = night_light_file().and_then(|file| std::fs::read_to_string(file).ok()).unwrap_or_default();
+        let chosen = parse_night_light(&text, located);
+        if chosen != NightLight::Off {
+            self.shell.control.night_light = chosen;
             self.gammastep_start();
         }
     }
 
     /// The night light tile: switch, and keep the choice for the next login.
-    fn night_light_set(&mut self, on: bool) {
-        self.shell.control.night_light = on;
+    fn night_light_set(&mut self, mode: NightLight) {
+        self.shell.control.night_light = mode;
         if let Some(file) = night_light_file() {
-            let written =
-                file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, if on { "1\n" } else { "0\n" }));
+            let written = file
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&file, format!("{}\n", night_light_token(mode))));
             if let Err(error) = written {
                 tracing::warn!("night light: cannot keep the choice in {}: {error}", file.display());
             }
         }
-        if on {
-            self.gammastep_start();
-        } else {
+        if mode == NightLight::Off {
             self.gammastep_stop();
+        } else {
+            self.gammastep_start();
         }
         self.shell_changed();
     }
@@ -90,11 +124,12 @@ impl State {
         let start = control.starts;
         let mut command = std::process::Command::new("gammastep");
         command.args(["-m", "wayland"]).env("WAYLAND_DISPLAY", &self.socket_name);
-        match &self.config.night_light.location {
+        match (self.shell.control.night_light, &self.config.night_light.location) {
             // Follows the sun: neutral by day, warm by night, fading at dusk and dawn.
-            Some(location) => command.args(["-l", location, "-t", "6500:4000"]),
-            // One-shot mode keeps running on Wayland: the warm ramp lasts as long as the process.
-            None => command.args(["-O", "4000"]),
+            (NightLight::Sun, Some(location)) => command.args(["-l", location, "-t", "6500:4000"]),
+            // One-shot mode keeps running on Wayland: the warm ramp lasts as long as the process. Also for a saved
+            // "auto" whose location was taken out of the config (the choice stays saved).
+            _ => command.args(["-O", "4000"]),
         };
         crate::shell_services::end_with_parent(&mut command);
         let (sender, ended) = channel::channel();
@@ -102,11 +137,11 @@ impl State {
             let control = &mut state.shell.control;
             if let channel::Event::Msg(code) = event
                 && control.starts == start
-                && control.night_light
+                && control.night_light != NightLight::Off
             {
                 // Not switched off: it failed (no gamma control). The saved choice stays for the next login.
                 tracing::warn!("night light: gammastep exited with {code}");
-                control.night_light = false;
+                control.night_light = NightLight::Off;
                 control.gammastep = None;
                 state.shell_changed();
             }
@@ -122,9 +157,9 @@ impl State {
             }
             Some(Err(error)) => {
                 tracing::warn!("night light: cannot start gammastep: {error}");
-                self.shell.control.night_light = false;
+                self.shell.control.night_light = NightLight::Off;
             }
-            None => self.shell.control.night_light = false,
+            None => self.shell.control.night_light = NightLight::Off,
         }
     }
 
@@ -216,7 +251,13 @@ impl State {
                     self.services_send(Command::BluetoothPower { on: !adapter.powered });
                 }
             }
-            ControlTarget::NightLight => self.night_light_set(!self.shell.control.night_light),
+            ControlTarget::NightLight => {
+                let located = self.config.night_light.location.is_some();
+                self.night_light_set(next_night_light(self.shell.control.night_light, located));
+            }
+            ControlTarget::Page(page) => self.control_page_set(page),
+            ControlTarget::Back => self.control_page_set(ControlPage::Main),
+            ControlTarget::Glitch(index) => self.wallpaper_glitch_choose(index),
             ControlTarget::Particles(index) => {
                 if let Some(&particles) = PARTICLES.get(index) {
                     self.wallpaper_particles_choose(particles);
@@ -254,14 +295,16 @@ impl State {
         }
     }
 
-    pub fn control_model(&self) -> ControlModel {
+    pub fn control_model(&self, page: ControlPage) -> ControlModel {
         let adapter = self.shell.services.status.bluetooth.as_ref().map(adapter_view);
         let control = &self.shell.control;
         let particles = self.wallpaper_particles_shown().and_then(|shown| PARTICLES.iter().position(|&p| p == shown));
         ControlModel {
+            page,
             adapter,
             night_light: control.night_light,
             particles,
+            glitch: self.wallpaper_glitch_shown(),
             addresses: control.addresses.clone(),
             copied: control.copied.clone(),
         }
@@ -289,6 +332,23 @@ fn adapter_view(bluetooth: &Bluetooth) -> AdapterView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_night_light_keeps_following_the_sun_after_the_modes_came() {
+        use super::{NightLight, next_night_light, parse_night_light};
+        // "1" from before the modes followed the sun when a location was set.
+        assert_eq!(parse_night_light("1\n", true), NightLight::Sun);
+        assert_eq!(parse_night_light("1\n", false), NightLight::On);
+        assert_eq!(parse_night_light("0\n", true), NightLight::Off);
+        assert_eq!(parse_night_light("on\n", true), NightLight::On);
+        assert_eq!(parse_night_light("auto\n", false), NightLight::Sun);
+        assert_eq!(parse_night_light("", true), NightLight::Off);
+        // Without a location the tile skips the sun.
+        assert_eq!(next_night_light(NightLight::Off, true), NightLight::On);
+        assert_eq!(next_night_light(NightLight::On, true), NightLight::Sun);
+        assert_eq!(next_night_light(NightLight::Sun, true), NightLight::Off);
+        assert_eq!(next_night_light(NightLight::On, false), NightLight::Off);
+    }
+
     #[test]
     fn addresses_come_from_ip() {
         let text = "2: eno1    inet 192.168.178.56/24 brd 192.168.178.255 scope global dynamic eno1\\       valid_lft 1sec\n\

@@ -60,7 +60,7 @@ impl VrrConfig {
     }
 }
 
-/// The night light tile: without a location it warms the screen while on; with one it follows the sun.
+/// The night light tile: on, it warms the screen; with a location it can also follow the sun.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NightLightConfig {

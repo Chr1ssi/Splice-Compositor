@@ -12,7 +12,8 @@
 //! frame pacing) or while the session is locked, and neither feeds the blur (`background_elements`).
 //!
 //! The particles chosen in the command center are kept per wallpaper file in
-//! `$XDG_STATE_HOME/splice/wallpaper-particles` and come before `[[wallpaper_rules]]`.
+//! `$XDG_STATE_HOME/splice/wallpaper-particles` and come before `[[wallpaper_rules]]`; the glitch level chosen
+//! there (`wallpaper-glitch`) comes before `wallpaper_effects.glitch`.
 use std::{
     collections::HashMap,
     hash::BuildHasher,
@@ -58,6 +59,8 @@ pub struct WallpaperEffects {
     random: u64,
     /// The particles chosen in the command center, by wallpaper file name.
     chosen: HashMap<String, Particles>,
+    /// The glitch level chosen in the command center (an index into `GLITCH_LEVELS`).
+    glitch_chosen: Option<usize>,
 }
 
 struct Programs {
@@ -73,8 +76,8 @@ struct Glitch {
 }
 
 impl WallpaperEffects {
-    /// `chosen`: the saved choices (`load_chosen`).
-    pub fn new(chosen: HashMap<String, Particles>) -> Self {
+    /// `chosen`, `glitch_chosen`: the saved choices (`load_chosen`, `load_glitch_chosen`).
+    pub fn new(chosen: HashMap<String, Particles>, glitch_chosen: Option<usize>) -> Self {
         Self {
             programs: None,
             failed: false,
@@ -86,6 +89,7 @@ impl WallpaperEffects {
             // No rand crate for this: std's per-process random hasher keys are enough to vary the moments.
             random: std::collections::hash_map::RandomState::new().hash_one(0u8),
             chosen,
+            glitch_chosen,
         }
     }
 
@@ -143,12 +147,40 @@ pub fn load_chosen() -> HashMap<String, Particles> {
 }
 
 fn save_chosen(chosen: &HashMap<String, Particles>) {
-    let Some(path) = chosen_path() else { return };
-    // Written beside and renamed over, so a crash never leaves half a file.
+    save_state(chosen_path(), &format_chosen(chosen), "wallpaper particles");
+}
+
+/// The glitch levels of the command center, in the order of its buttons: name in the state file and
+/// `wallpaper_effects.glitch` value. "medium" is the value the shipped config used.
+pub const GLITCH_LEVELS: [(&str, f32); 4] = [("off", 0.0), ("rare", 0.15), ("medium", 0.4), ("often", 0.85)];
+
+/// The level nearest to `glitch` (what the command center marks for a config value).
+fn glitch_level_nearest(glitch: f32) -> usize {
+    (0..GLITCH_LEVELS.len())
+        .min_by(|&a, &b| (GLITCH_LEVELS[a].1 - glitch).abs().total_cmp(&(GLITCH_LEVELS[b].1 - glitch).abs()))
+        .unwrap_or(0)
+}
+
+fn glitch_path() -> Option<PathBuf> {
+    Some(splice_config::state_dir()?.join("wallpaper-glitch"))
+}
+
+fn parse_glitch(text: &str) -> Option<usize> {
+    GLITCH_LEVELS.iter().position(|(name, _)| *name == text.trim())
+}
+
+/// The glitch level chosen in the command center in an earlier session.
+pub fn load_glitch_chosen() -> Option<usize> {
+    parse_glitch(&std::fs::read_to_string(glitch_path()?).ok()?)
+}
+
+/// Write `text` to `path` beside it first and rename it over, so a crash never leaves half a file.
+fn save_state(path: Option<PathBuf>, text: &str, what: &str) {
+    let Some(path) = path else { return };
     let partial = path.with_extension("new");
-    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&partial, format_chosen(chosen)));
+    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&partial, text));
     if let Err(error) = written.and_then(|()| std::fs::rename(&partial, &path)) {
-        tracing::warn!("cannot keep the wallpaper particles in {}: {error}", path.display());
+        tracing::warn!("cannot keep the {what} in {}: {error}", path.display());
     }
 }
 
@@ -350,6 +382,32 @@ impl State {
         Some(self.wallpaper_particles().0)
     }
 
+    /// How often glitches come: the command center's choice, else `wallpaper_effects.glitch`.
+    fn glitch_level(&self) -> f32 {
+        match self.wallpaper_effects.glitch_chosen {
+            Some(index) => GLITCH_LEVELS[index].1,
+            None => self.config.wallpaper_effects.glitch,
+        }
+    }
+
+    /// The glitch level the command center marks (an index into `GLITCH_LEVELS`).
+    pub fn wallpaper_glitch_shown(&self) -> usize {
+        self.wallpaper_effects.glitch_chosen.unwrap_or_else(|| glitch_level_nearest(self.config.wallpaper_effects.glitch))
+    }
+
+    /// The command center chose the glitch level `index` of `GLITCH_LEVELS`: keep it and plan the glitches anew.
+    pub fn wallpaper_glitch_choose(&mut self, index: usize) {
+        let Some((name, _)) = GLITCH_LEVELS.get(index) else { return };
+        if self.wallpaper_effects.glitch_chosen != Some(index) {
+            self.wallpaper_effects.glitch_chosen = Some(index);
+            save_state(glitch_path(), &format!("{name}\n"), "glitch level");
+        }
+        self.glitch_reschedule();
+        // A redraw compiles the shaders if nothing needed them before.
+        self.queue_redraw_all();
+        self.shell_changed();
+    }
+
     /// The command center chose `particles` for the current wallpaper: keep it for this file and show it.
     pub fn wallpaper_particles_choose(&mut self, particles: Particles) {
         let Some(name) = self.wallpaper_file_name().map(str::to_owned) else { return };
@@ -401,7 +459,7 @@ impl State {
     /// Before the elements of `output` are built: compile the shaders when an effect is configured, make sure
     /// the output has its particle element, and keep the particle timer running while some output shows them.
     pub fn wallpaper_effects_prepare(&mut self, renderer: &mut GlesRenderer, output: &Output) {
-        let wanted = self.config.wallpaper_effects.glitch > 0.0 || self.wallpaper_particles().1 > 0.0;
+        let wanted = self.glitch_level() > 0.0 || self.wallpaper_particles().1 > 0.0;
         if !wanted {
             return;
         }
@@ -486,7 +544,12 @@ impl State {
         let effects = &mut self.wallpaper_effects;
         effects.particles.clear();
         effects.failed = false;
-        if let Some(glitch) = effects.glitch.take() {
+        self.glitch_reschedule();
+    }
+
+    /// End a running glitch and plan the next one at the current level (none at 0).
+    fn glitch_reschedule(&mut self) {
+        if let Some(glitch) = self.wallpaper_effects.glitch.take() {
             for output in glitch.outputs {
                 self.queue_redraw_output(&output);
             }
@@ -494,7 +557,7 @@ impl State {
         if let Some(token) = self.wallpaper_effects.glitch_timer.take() {
             self.loop_handle.remove(token);
         }
-        let glitch = self.config.wallpaper_effects.glitch;
+        let glitch = self.glitch_level();
         if glitch <= 0.0 {
             return;
         }
@@ -543,7 +606,7 @@ impl State {
                 }
             }
         }
-        let wait = glitch_interval(self.config.wallpaper_effects.glitch, self.wallpaper_effects.random());
+        let wait = glitch_interval(self.glitch_level(), self.wallpaper_effects.random());
         TimeoutAction::ToDuration(wait)
     }
 }
@@ -564,11 +627,23 @@ mod tests {
 
     #[test]
     fn random_numbers_stay_in_range() {
-        let mut effects = WallpaperEffects::new(HashMap::new());
+        let mut effects = WallpaperEffects::new(HashMap::new(), None);
         let numbers: Vec<f64> = (0..1000).map(|_| effects.random()).collect();
         assert!(numbers.iter().all(|n| (0.0..1.0).contains(n)));
         // Spread over the range, not stuck.
         assert!(numbers.iter().any(|&n| n < 0.1) && numbers.iter().any(|&n| n > 0.9));
+    }
+
+    #[test]
+    fn glitch_levels_are_read_by_name_and_config_values_marked_nearest() {
+        assert_eq!(parse_glitch("often\n"), Some(3));
+        assert_eq!(parse_glitch("off"), Some(0));
+        assert_eq!(parse_glitch("sometimes"), None);
+        assert_eq!(parse_glitch(""), None);
+        assert_eq!(glitch_level_nearest(0.0), 0);
+        assert_eq!(glitch_level_nearest(0.4), 2);
+        assert_eq!(glitch_level_nearest(1.0), 3);
+        assert_eq!(glitch_level_nearest(0.2), 1);
     }
 
     #[test]

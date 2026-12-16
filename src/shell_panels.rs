@@ -9,6 +9,7 @@ use splice_shell_protocol::{Command, NodeKind, PlayerAction};
 use splice_ui::{
     audio::{self, AudioModel, AudioTarget, NodeView},
     bar::Panel,
+    control::ControlPage,
     media::{MediaTarget, PlayerView},
     notifications::CardTarget,
     panel::{self, ContentModel, PanelModel, PanelTarget, SCROLL_STEP},
@@ -35,6 +36,8 @@ pub struct OpenPanel {
     /// The audio panel shows the other outputs or microphones to choose from.
     outputs_expanded: bool,
     inputs_expanded: bool,
+    /// The command center's page.
+    control_page: ControlPage,
     /// When it began to fade in (`None` without animations).
     opened: Option<Instant>,
 }
@@ -61,6 +64,7 @@ impl State {
             max_list_scroll: 0.0,
             outputs_expanded: false,
             inputs_expanded: false,
+            control_page: ControlPage::Main,
         });
         match kind {
             Panel::Control => self.addresses_follow(),
@@ -121,6 +125,15 @@ impl State {
             PanelTarget::Calendar(target) => self.calendar_clicked(target),
             PanelTarget::Card(CardTarget::Card(_)) | PanelTarget::Background | PanelTarget::List => {}
         }
+    }
+
+    /// Show `page` of the command center, from its top.
+    pub fn control_page_set(&mut self, page: ControlPage) {
+        if let Some(panel) = &mut self.shell.panel {
+            panel.control_page = page;
+            panel.scroll = 0.0;
+        }
+        self.shell_changed();
     }
 
     fn audio_clicked(&mut self, target: AudioTarget) {
@@ -224,7 +237,7 @@ impl State {
         match panel.kind {
             Panel::Media => ContentModel::Media { players: self.player_views() },
             Panel::Audio => ContentModel::Audio(self.audio_model(panel.outputs_expanded, panel.inputs_expanded)),
-            Panel::Control => ContentModel::Control(self.control_model()),
+            Panel::Control => ContentModel::Control(self.control_model(panel.control_page)),
             Panel::Notifications => ContentModel::Notifications { items: self.notification_views(), list_scroll: panel.list_scroll },
             Panel::Calendar => ContentModel::Calendar(self.calendar_model()),
         }

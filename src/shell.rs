@@ -505,7 +505,7 @@ impl State {
             tray: self.tray_icons(),
             control_icon: bar::control_icon(
                 self.shell.services.status.bluetooth.as_ref().map(|b| (b.powered, b.connected())),
-                self.shell.control.night_light,
+                self.shell.control.night_light != splice_ui::control::NightLight::Off,
             ),
             notifications: self.notification_count(),
             audio: self.shell.services.status.default_audio().map(|a| bar::Audio { volume: a.volume, muted: a.muted }),

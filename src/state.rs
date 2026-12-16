@@ -297,7 +297,10 @@ impl State {
             blur_programs: None,
             blur_failed: false,
             wallpaper: crate::wallpaper::Wallpaper::new(&loop_handle, &config),
-            wallpaper_effects: crate::wallpaper_effects::WallpaperEffects::new(crate::wallpaper_effects::load_chosen()),
+            wallpaper_effects: crate::wallpaper_effects::WallpaperEffects::new(
+                crate::wallpaper_effects::load_chosen(),
+                crate::wallpaper_effects::load_glitch_chosen(),
+            ),
             foreign_toplevels: smithay::wayland::foreign_toplevel_list::ForeignToplevelListState::new::<State>(&dh),
             image_capture: Default::default(),
             output_management: Default::default(),
@@ -449,7 +452,7 @@ impl State {
         if restyled {
             self.regenerate_theme();
         }
-        if relocated && self.shell.control.night_light {
+        if relocated && self.shell.control.night_light == splice_ui::control::NightLight::Sun {
             self.gammastep_start();
         }
         tracing::info!("configuration reloaded");

@@ -1,6 +1,7 @@
-//! The command center's content: tiles that switch Bluetooth and the night light, the particles over the
-//! current wallpaper, the local IPv4 addresses (a click copies one), the Bluetooth devices to connect, disconnect or pair, with a search for
-//! new ones, and the way to the settings app.
+//! The command center's content, on three pages. The main page: tiles that switch Bluetooth and the night light
+//! (off, on, following the sun), the ways to the other pages, the local IPv4 addresses (a click copies one) and the
+//! way to the settings app. The Bluetooth page: the devices to connect, disconnect or pair, with a search for new
+//! ones. The wallpaper page: the particles for the current wallpaper and how often it glitches.
 use crate::{
     Align, Color, Measure, Node, Rect, Scene, TextStyle, Theme,
     bar::{BUTTON_HEIGHT, button_shape},
@@ -33,13 +34,35 @@ pub struct AdapterView {
     pub devices: Vec<DeviceView>,
 }
 
+/// The night light: off, warm all the time, or following the sun (`night_light.location`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NightLight {
+    #[default]
+    Off,
+    On,
+    Sun,
+}
+
+/// The command center's pages: the main one, and one each for the Bluetooth devices and the wallpaper's effects,
+/// so the main page stays short.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ControlPage {
+    #[default]
+    Main,
+    Bluetooth,
+    Wallpaper,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ControlModel {
+    pub page: ControlPage,
     pub adapter: Option<AdapterView>,
-    pub night_light: bool,
-    /// The current wallpaper's particles, by their button: 0 none, 1 dust, 2 rain, 3 snow. No choice without a
-    /// wallpaper picture.
+    pub night_light: NightLight,
+    /// The current wallpaper's particles, by their button: 0 none, 1 dust, 2 rain, 3 snow. Without a wallpaper
+    /// picture there is nothing to choose and no wallpaper page.
     pub particles: Option<usize>,
+    /// The glitch level, by its button: 0 off, 1 rare, 2 medium, 3 often.
+    pub glitch: usize,
     /// Device and address.
     pub addresses: Vec<(String, String)>,
     /// The address just copied (it says so for a moment).
@@ -49,9 +72,16 @@ pub struct ControlModel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlTarget {
     Bluetooth,
+    /// Off, on, following the sun, off.
     NightLight,
+    /// Open this page.
+    Page(ControlPage),
+    /// Back to the main page.
+    Back,
     /// Choose the particles of this button (as in `ControlModel::particles`) for the current wallpaper.
     Particles(usize),
+    /// Choose the glitch level of this button (as in `ControlModel::glitch`).
+    Glitch(usize),
     /// Copy the address at this index.
     Address(usize),
     Search,
@@ -71,7 +101,9 @@ const TILE_HEIGHT: f32 = 68.0;
 const CARD_PADDING: f32 = 6.0;
 const ADDRESS_ROW: f32 = 38.0;
 const DEVICE_ROW: f32 = 54.0;
-const SETTINGS_ROW: f32 = 44.0;
+/// A row that leads to a page or the settings app.
+const NAV_ROW: f32 = 44.0;
+const BACK_ROW: f32 = 36.0;
 /// Space left of a row's text.
 const ROW_INSET: f32 = 12.0;
 
@@ -105,6 +137,80 @@ fn button(content: &mut Content, theme: &Theme, rect: Rect, text: &str, enabled:
     }
 }
 
+/// A row of buttons at `y` across `width`, the `current` one marked; returns its height.
+#[allow(clippy::too_many_arguments)]
+fn segments(
+    content: &mut Content,
+    theme: &Theme,
+    y: f32,
+    width: f32,
+    names: &[&str],
+    current: usize,
+    target: impl Fn(usize) -> ControlTarget,
+    hover: Option<&PanelTarget>,
+) -> f32 {
+    let button_w = (width - (names.len() - 1) as f32 * SPACING) / names.len() as f32;
+    for (index, name) in names.iter().enumerate() {
+        let rect = Rect::new(index as f32 * (button_w + SPACING), y, button_w, BUTTON_HEIGHT);
+        let target = PanelTarget::Control(target(index));
+        let mut scene: Scene<()> = Scene::new(rect.w, 0.0);
+        button_shape(&mut scene, theme, rect, name, false, index == current, false, hover == Some(&target));
+        content.nodes.extend(scene.nodes);
+        content.target(rect, target);
+    }
+    BUTTON_HEIGHT
+}
+
+/// A row that leads somewhere (a page, the settings app): icon, text, what is there now (right), a chevron.
+#[allow(clippy::too_many_arguments)]
+fn nav_row(
+    content: &mut Content,
+    theme: &Theme,
+    measure: &mut impl Measure,
+    rect: Rect,
+    icon: &str,
+    text: &str,
+    detail: Option<String>,
+    target: ControlTarget,
+    hover: Option<&PanelTarget>,
+) {
+    if hover == Some(&PanelTarget::Control(target)) {
+        content.push(Node::Rect { rect, radius: ROW_RADIUS, fill: theme.surface, border: None });
+    }
+    // Icons differ in width: a column of their size keeps the texts of all rows in line.
+    let icon_style = TextStyle::new(18.0).icons(true);
+    label(content, Rect::new(rect.x + ROW_INSET, rect.y, 18.0, rect.h), icon.into(), icon_style, theme.accent, Align::Center);
+    let text_x = rect.x + ROW_INSET + 18.0 + 12.0;
+    let chevron_x = rect.right() - ROW_INSET - 18.0;
+    let mut text_right = chevron_x - 8.0;
+    if let Some(detail) = detail {
+        // The detail gives way to the row's own text.
+        let text_w = measure.width(text, TEXT).ceil();
+        let detail_w = measure.width(&detail, TEXT).ceil().min(text_right - text_x - text_w - 8.0).max(0.0);
+        label(content, Rect::new(text_right - detail_w, rect.y, detail_w, rect.h), detail, TEXT, theme.muted, Align::Left);
+        text_right -= detail_w + 8.0;
+    }
+    label(content, Rect::new(text_x, rect.y, (text_right - text_x).max(0.0), rect.h), text.into(), TEXT, theme.text, Align::Left);
+    label(content, Rect::new(chevron_x, rect.y, 18.0, rect.h), "󰅂".into(), icon_style, theme.muted, Align::Center);
+    content.target(rect, PanelTarget::Control(target));
+}
+
+/// The top of a page: the way back to the main page, with the page's name; returns its height.
+fn back_row(content: &mut Content, theme: &Theme, measure: &mut impl Measure, width: f32, name: &str, hover: Option<&PanelTarget>) -> f32 {
+    let rect = Rect::new(0.0, 0.0, width, BACK_ROW);
+    if hover == Some(&PanelTarget::Control(ControlTarget::Back)) {
+        content.push(Node::Rect { rect, radius: ROW_RADIUS, fill: theme.surface, border: None });
+    }
+    let icon_style = TextStyle::new(18.0).icons(true);
+    let icon = "󰅁";
+    let icon_w = measure.width(icon, icon_style).ceil();
+    label(content, Rect::new(4.0, 0.0, icon_w, BACK_ROW), icon.into(), icon_style, theme.accent, Align::Left);
+    let text_x = 4.0 + icon_w + 8.0;
+    label(content, Rect::new(text_x, 0.0, (width - text_x).max(0.0), BACK_ROW), name.into(), TEXT.bold(true), theme.text, Align::Left);
+    content.target(rect, PanelTarget::Control(ControlTarget::Back));
+    BACK_ROW
+}
+
 pub fn content(
     model: &ControlModel,
     hover: Option<&PanelTarget>,
@@ -113,8 +219,37 @@ pub fn content(
     width: f32,
     language: Language,
 ) -> Content {
-    let tr = |text| language.tr(text);
     let mut content = Content::default();
+    let height = match model.page {
+        ControlPage::Main => main_page(&mut content, model, hover, theme, measure, width, language),
+        ControlPage::Bluetooth => bluetooth_page(&mut content, model, hover, theme, measure, width, language),
+        ControlPage::Wallpaper => wallpaper_page(&mut content, model, hover, theme, measure, width, language),
+    };
+    content.height = height;
+    content
+}
+
+fn particle_names(language: Language) -> [&'static str; 4] {
+    let tr = |text| language.tr(text);
+    [tr("Aus"), tr("Staub"), tr("Regen"), tr("Schnee")]
+}
+
+fn glitch_names(language: Language) -> [&'static str; 4] {
+    let tr = |text| language.tr(text);
+    [tr("Aus"), tr("Selten"), tr("Mittel"), tr("Oft")]
+}
+
+/// The tiles, the ways to the other pages, the network and the settings app; returns the height.
+fn main_page(
+    content: &mut Content,
+    model: &ControlModel,
+    hover: Option<&PanelTarget>,
+    theme: &Theme,
+    measure: &mut impl Measure,
+    width: f32,
+    language: Language,
+) -> f32 {
+    let tr = |text| language.tr(text);
     let hovered = |target: ControlTarget| hover == Some(&PanelTarget::Control(target));
 
     // The tiles.
@@ -131,10 +266,15 @@ pub fn content(
         Some(_) if connected > 0 => language.trf("%1 verbunden", &[&connected.to_string()]),
         Some(_) => tr("An").to_owned(),
     };
-    let night = if model.night_light { tr("An") } else { tr("Aus") };
+    let night = match model.night_light {
+        NightLight::Off => tr("Aus"),
+        NightLight::On => tr("An"),
+        NightLight::Sun => tr("Sonnenstand"),
+    };
+    let night_on = model.night_light != NightLight::Off;
     let tiles = [
-        (bluetooth_icon, "Bluetooth", bluetooth_detail, bluetooth_on, model.adapter.is_some(), ControlTarget::Bluetooth),
-        ("󰖔", tr("Nachtlicht"), night.to_owned(), model.night_light, true, ControlTarget::NightLight),
+        (bluetooth_icon, "Bluetooth", bluetooth_detail.clone(), bluetooth_on, model.adapter.is_some(), ControlTarget::Bluetooth),
+        ("󰖔", tr("Nachtlicht"), night.to_owned(), night_on, true, ControlTarget::NightLight),
     ];
     let tile_width = (width - 10.0) / 2.0;
     for (index, (icon, title, detail, active, available, target)) in tiles.into_iter().enumerate() {
@@ -184,27 +324,30 @@ pub fn content(
     }
     let mut y = TILE_HEIGHT + SECTION_SPACING;
 
-    // The particles over the wallpaper: a button per kind, the current one marked.
-    if let Some(current) = model.particles {
-        y += content.heading(theme, measure, y, width, tr("Wallpaper-Partikel")) + SPACING;
-        let names = [tr("Aus"), tr("Staub"), tr("Regen"), tr("Schnee")];
-        let button_w = (width - (names.len() - 1) as f32 * SPACING) / names.len() as f32;
-        for (index, name) in names.into_iter().enumerate() {
-            let rect = Rect::new(index as f32 * (button_w + SPACING), y, button_w, BUTTON_HEIGHT);
-            let target = PanelTarget::Control(ControlTarget::Particles(index));
-            let mut scene: Scene<()> = Scene::new(rect.w, 0.0);
-            button_shape(&mut scene, theme, rect, name, false, index == current, false, hover == Some(&target));
-            content.nodes.extend(scene.nodes);
-            content.target(rect, target);
+    // The ways to the other pages: Bluetooth's devices with an adapter, the wallpaper with a picture.
+    let mut rows = Vec::new();
+    if model.adapter.is_some() {
+        rows.push(("󰂯", tr("Geräte"), bluetooth_detail, ControlPage::Bluetooth));
+    }
+    if let Some(particles) = model.particles {
+        let glitch = glitch_names(language)[model.glitch].to_lowercase();
+        rows.push(("󰸉", "Wallpaper", format!("{} · Glitch {glitch}", particle_names(language)[particles]), ControlPage::Wallpaper));
+    }
+    if !rows.is_empty() {
+        let card = Rect::new(0.0, y, width, 2.0 * CARD_PADDING + rows.len() as f32 * NAV_ROW);
+        content.card(card, theme.glass_surface());
+        for (index, (icon, text, detail, page)) in rows.into_iter().enumerate() {
+            let rect = Rect::new(CARD_PADDING, y + CARD_PADDING + index as f32 * NAV_ROW, width - 2.0 * CARD_PADDING, NAV_ROW);
+            nav_row(content, theme, measure, rect, icon, text, Some(detail), ControlTarget::Page(page), hover);
         }
-        y += BUTTON_HEIGHT + SECTION_SPACING;
+        y = card.bottom() + SECTION_SPACING;
     }
 
     // The network: one card, a row per address.
     y += content.heading(theme, measure, y, width, tr("Netzwerk")) + SPACING;
     if model.addresses.is_empty() {
         let height = measure.line_height(TEXT);
-        label(&mut content, Rect::new(0.0, y, width, height), tr("Keine Verbindung").into(), TEXT, theme.muted, Align::Left);
+        label(content, Rect::new(0.0, y, width, height), tr("Keine Verbindung").into(), TEXT, theme.muted, Align::Left);
         y += height;
     } else {
         let card = Rect::new(0.0, y, width, 2.0 * CARD_PADDING + model.addresses.len() as f32 * ADDRESS_ROW);
@@ -215,149 +358,140 @@ pub fn content(
             if hovered(target) {
                 content.push(Node::Rect { rect, radius: ROW_RADIUS, fill: theme.surface, border: None });
             }
-            label(
-                &mut content,
-                Rect::new(rect.x + ROW_INSET, rect.y, rect.w / 2.0, rect.h),
-                device.clone(),
-                TEXT,
-                theme.muted,
-                Align::Left,
-            );
+            label(content, Rect::new(rect.x + ROW_INSET, rect.y, rect.w / 2.0, rect.h), device.clone(), TEXT, theme.muted, Align::Left);
             let shown = if model.copied.as_ref() == Some(address) { tr("Kopiert").to_owned() } else { address.clone() };
             let shown_w = measure.width(&shown, TEXT).ceil();
             let color = if model.copied.as_ref() == Some(address) { theme.accent } else { theme.text };
-            label(&mut content, Rect::new(rect.right() - ROW_INSET - shown_w, rect.y, shown_w, rect.h), shown, TEXT, color, Align::Left);
+            label(content, Rect::new(rect.right() - ROW_INSET - shown_w, rect.y, shown_w, rect.h), shown, TEXT, color, Align::Left);
             content.target(rect, PanelTarget::Control(target));
         }
         y = card.bottom();
     }
     y += SECTION_SPACING;
 
-    // The devices: the same, with the search beside the title.
-    if let Some(adapter) = &model.adapter {
-        let heading_top = y + (BUTTON_HEIGHT - measure.line_height(crate::panel::heading_style(theme))) / 2.0;
-        let heading_h = content.heading(theme, measure, heading_top, width, tr("Geräte"));
-        if adapter.powered {
-            let text = if adapter.discovering { format!("󰓛 {}", tr("Suche beenden")) } else { format!("󰍉 {}", tr("Suchen")) };
-            let search_w = measure.width(&text, TEXT).ceil() + 16.0;
-            button(
-                &mut content,
-                theme,
-                Rect::new(width - search_w, y, search_w, BUTTON_HEIGHT),
-                &text,
-                true,
-                PanelTarget::Control(ControlTarget::Search),
-                hover,
-            );
-        }
-        y += BUTTON_HEIGHT.max(heading_h) + SPACING;
-        let note = if !adapter.powered {
-            Some(tr("Bluetooth ist aus"))
-        } else if adapter.devices.is_empty() {
-            Some(if adapter.discovering { tr("Suche läuft …") } else { tr("Keine gekoppelten Geräte") })
-        } else {
-            None
-        };
-        if let Some(note) = note {
-            let height = measure.line_height(TEXT);
-            label(&mut content, Rect::new(0.0, y, width, height), note.into(), TEXT, theme.muted, Align::Left);
-            y += height + SECTION_SPACING;
-        }
-        let listed = if adapter.powered { adapter.devices.as_slice() } else { &[] };
-        if !listed.is_empty() {
-            let card = Rect::new(0.0, y, width, 2.0 * CARD_PADDING + listed.len() as f32 * DEVICE_ROW);
-            content.card(card, theme.glass_surface());
-            for (index, device) in listed.iter().enumerate() {
-                let rect = Rect::new(CARD_PADDING, y + CARD_PADDING + index as f32 * DEVICE_ROW, width - 2.0 * CARD_PADDING, DEVICE_ROW);
-                let row = ControlTarget::DeviceRow(index);
-                let action = ControlTarget::Device(index);
-                let fill = if hovered(row) || hovered(action) {
-                    Some(theme.surface)
-                } else if device.connected {
-                    Some(theme.accent.with_alpha(0.16))
-                } else {
-                    None
-                };
-                if let Some(fill) = fill {
-                    content.push(Node::Rect { rect, radius: ROW_RADIUS, fill, border: None });
-                }
-                content.target(rect, PanelTarget::Control(row));
-                let text = if device.connected {
-                    tr("Trennen")
-                } else if device.paired {
-                    tr("Verbinden")
-                } else {
-                    tr("Koppeln")
-                };
-                let action_w = measure.width(text, TEXT).ceil() + 16.0;
-                let column_w = (rect.w - action_w - 2.0 * ROW_INSET).max(0.0);
-                let (name_style, status_style) = (TEXT.bold(device.connected), TextStyle::new(12.0));
-                let (name_h, status_h) = (measure.line_height(name_style), measure.line_height(status_style));
-                let top = rect.y + (rect.h - name_h - 2.0 - status_h) / 2.0;
-                label(
-                    &mut content,
-                    Rect::new(rect.x + ROW_INSET, top, column_w, name_h),
-                    device.name.clone(),
-                    name_style,
-                    theme.text,
-                    Align::Left,
-                );
-                let status = device_status(device, language);
-                label(
-                    &mut content,
-                    Rect::new(rect.x + ROW_INSET, top + name_h + 2.0, column_w, status_h),
-                    status,
-                    status_style,
-                    theme.muted,
-                    Align::Left,
-                );
-                let action_rect =
-                    Rect::new(rect.right() - ROW_INSET + 4.0 - action_w, rect.y + (rect.h - BUTTON_HEIGHT) / 2.0, action_w, BUTTON_HEIGHT);
-                button(
-                    &mut content,
-                    theme,
-                    action_rect,
-                    text,
-                    device.busy != Some(DeviceBusy::Pairing),
-                    PanelTarget::Control(action),
-                    hover,
-                );
-            }
-            y = card.bottom() + SECTION_SPACING;
-        }
-    }
-
     // The way to the settings app.
-    let card = Rect::new(0.0, y, width, 2.0 * CARD_PADDING + SETTINGS_ROW);
+    let card = Rect::new(0.0, y, width, 2.0 * CARD_PADDING + NAV_ROW);
     content.card(card, theme.glass_surface());
-    let rect = card.inset(CARD_PADDING);
-    if hovered(ControlTarget::Settings) {
-        content.push(Node::Rect { rect, radius: ROW_RADIUS, fill: theme.surface, border: None });
+    nav_row(content, theme, measure, card.inset(CARD_PADDING), "󰒓", tr("Einstellungen"), None, ControlTarget::Settings, hover);
+    card.bottom()
+}
+
+/// The Bluetooth devices to connect, disconnect or pair, with the search for new ones; returns the height.
+fn bluetooth_page(
+    content: &mut Content,
+    model: &ControlModel,
+    hover: Option<&PanelTarget>,
+    theme: &Theme,
+    measure: &mut impl Measure,
+    width: f32,
+    language: Language,
+) -> f32 {
+    let tr = |text| language.tr(text);
+    let hovered = |target: ControlTarget| hover == Some(&PanelTarget::Control(target));
+    let mut y = back_row(content, theme, measure, width, "Bluetooth", hover) + SPACING;
+    let Some(adapter) = &model.adapter else {
+        let height = measure.line_height(TEXT);
+        label(content, Rect::new(0.0, y, width, height), tr("Kein Adapter").into(), TEXT, theme.muted, Align::Left);
+        return y + height;
+    };
+    // The devices, with the search beside the title.
+    let heading_top = y + (BUTTON_HEIGHT - measure.line_height(crate::panel::heading_style(theme))) / 2.0;
+    let heading_h = content.heading(theme, measure, heading_top, width, tr("Geräte"));
+    if adapter.powered {
+        let text = if adapter.discovering { format!("󰓛 {}", tr("Suche beenden")) } else { format!("󰍉 {}", tr("Suchen")) };
+        let search_w = measure.width(&text, TEXT).ceil() + 16.0;
+        button(
+            content,
+            theme,
+            Rect::new(width - search_w, y, search_w, BUTTON_HEIGHT),
+            &text,
+            true,
+            PanelTarget::Control(ControlTarget::Search),
+            hover,
+        );
     }
-    let icon_style = TextStyle::new(18.0).icons(true);
-    let icon = "󰒓";
-    let icon_w = measure.width(icon, icon_style).ceil();
-    label(&mut content, Rect::new(rect.x + ROW_INSET, rect.y, icon_w, rect.h), icon.into(), icon_style, theme.accent, Align::Left);
-    let text_x = rect.x + ROW_INSET + icon_w + 12.0;
-    label(
-        &mut content,
-        Rect::new(text_x, rect.y, (rect.right() - text_x - 36.0).max(0.0), rect.h),
-        tr("Einstellungen").into(),
-        TEXT,
-        theme.text,
-        Align::Left,
-    );
-    label(
-        &mut content,
-        Rect::new(rect.right() - ROW_INSET - 18.0, rect.y, 18.0, rect.h),
-        "󰅂".into(),
-        icon_style,
-        theme.muted,
-        Align::Center,
-    );
-    content.target(rect, PanelTarget::Control(ControlTarget::Settings));
-    content.height = card.bottom();
-    content
+    y += BUTTON_HEIGHT.max(heading_h) + SPACING;
+    let note = if !adapter.powered {
+        Some(tr("Bluetooth ist aus"))
+    } else if adapter.devices.is_empty() {
+        Some(if adapter.discovering { tr("Suche läuft …") } else { tr("Keine gekoppelten Geräte") })
+    } else {
+        None
+    };
+    if let Some(note) = note {
+        let height = measure.line_height(TEXT);
+        label(content, Rect::new(0.0, y, width, height), note.into(), TEXT, theme.muted, Align::Left);
+        y += height + SECTION_SPACING;
+    }
+    let listed = if adapter.powered { adapter.devices.as_slice() } else { &[] };
+    if !listed.is_empty() {
+        let card = Rect::new(0.0, y, width, 2.0 * CARD_PADDING + listed.len() as f32 * DEVICE_ROW);
+        content.card(card, theme.glass_surface());
+        for (index, device) in listed.iter().enumerate() {
+            let rect = Rect::new(CARD_PADDING, y + CARD_PADDING + index as f32 * DEVICE_ROW, width - 2.0 * CARD_PADDING, DEVICE_ROW);
+            let row = ControlTarget::DeviceRow(index);
+            let action = ControlTarget::Device(index);
+            let fill = if hovered(row) || hovered(action) {
+                Some(theme.surface)
+            } else if device.connected {
+                Some(theme.accent.with_alpha(0.16))
+            } else {
+                None
+            };
+            if let Some(fill) = fill {
+                content.push(Node::Rect { rect, radius: ROW_RADIUS, fill, border: None });
+            }
+            content.target(rect, PanelTarget::Control(row));
+            let text = if device.connected {
+                tr("Trennen")
+            } else if device.paired {
+                tr("Verbinden")
+            } else {
+                tr("Koppeln")
+            };
+            let action_w = measure.width(text, TEXT).ceil() + 16.0;
+            let column_w = (rect.w - action_w - 2.0 * ROW_INSET).max(0.0);
+            let (name_style, status_style) = (TEXT.bold(device.connected), TextStyle::new(12.0));
+            let (name_h, status_h) = (measure.line_height(name_style), measure.line_height(status_style));
+            let top = rect.y + (rect.h - name_h - 2.0 - status_h) / 2.0;
+            label(content, Rect::new(rect.x + ROW_INSET, top, column_w, name_h), device.name.clone(), name_style, theme.text, Align::Left);
+            let status = device_status(device, language);
+            label(
+                content,
+                Rect::new(rect.x + ROW_INSET, top + name_h + 2.0, column_w, status_h),
+                status,
+                status_style,
+                theme.muted,
+                Align::Left,
+            );
+            let action_rect =
+                Rect::new(rect.right() - ROW_INSET + 4.0 - action_w, rect.y + (rect.h - BUTTON_HEIGHT) / 2.0, action_w, BUTTON_HEIGHT);
+            button(content, theme, action_rect, text, device.busy != Some(DeviceBusy::Pairing), PanelTarget::Control(action), hover);
+        }
+        y = card.bottom() + SECTION_SPACING;
+    }
+    y
+}
+
+/// The particles for the current wallpaper and how often glitches come; returns the height.
+fn wallpaper_page(
+    content: &mut Content,
+    model: &ControlModel,
+    hover: Option<&PanelTarget>,
+    theme: &Theme,
+    measure: &mut impl Measure,
+    width: f32,
+    language: Language,
+) -> f32 {
+    let tr = |text| language.tr(text);
+    let mut y = back_row(content, theme, measure, width, "Wallpaper", hover) + SPACING;
+    if let Some(particles) = model.particles {
+        y += content.heading(theme, measure, y, width, tr("Partikel für dieses Wallpaper")) + SPACING;
+        y += segments(content, theme, y, width, &particle_names(language), particles, ControlTarget::Particles, hover);
+        y += SECTION_SPACING;
+    }
+    y += content.heading(theme, measure, y, width, "Glitch") + SPACING;
+    y + segments(content, theme, y, width, &glitch_names(language), model.glitch, ControlTarget::Glitch, hover)
 }
 
 #[cfg(test)]
@@ -404,37 +538,64 @@ mod tests {
                 discovering: true,
                 devices: vec![device("Kopfhörer", true, true, None), device("Lautsprecher", false, false, Some(DeviceBusy::Pairing))],
             }),
-            night_light: true,
-            particles: None,
+            night_light: NightLight::Sun,
             addresses: vec![("eno1".into(), "192.168.1.23".into())],
             copied: Some("192.168.1.23".into()),
+            ..ControlModel::default()
         };
-        let content = content(&model, None, &theme(), &mut Mono, 360.0, Language::German);
-        let texts = texts(&content);
-        for text in ["󰂱", "1 verbunden", "Kopiert", "󰓛 Suche beenden", "Verbunden · 80 %", "Trennen", "Koppeln …", "Koppeln"] {
-            assert!(texts.contains(&text.to_owned()), "{text} missing in {texts:?}");
+        // The main page: the tiles, the way to the devices, the addresses.
+        let main = content(&model, None, &theme(), &mut Mono, 360.0, Language::German);
+        let texts_main = texts(&main);
+        for text in ["󰂱", "1 verbunden", "Kopiert", "Geräte", "Sonnenstand"] {
+            assert!(texts_main.contains(&text.to_owned()), "{text} missing in {texts_main:?}");
         }
-        assert!(has(&content, ControlTarget::Device(0)) && !has(&content, ControlTarget::Device(1)), "pairing disables the button");
-        assert!(has(&content, ControlTarget::Address(0)) && has(&content, ControlTarget::Search));
+        assert!(has(&main, ControlTarget::Address(0)) && has(&main, ControlTarget::Page(ControlPage::Bluetooth)));
+        assert!(!has(&main, ControlTarget::Search) && !has(&main, ControlTarget::Device(0)));
+        // The Bluetooth page: the devices and the search.
+        let page = content(&ControlModel { page: ControlPage::Bluetooth, ..model }, None, &theme(), &mut Mono, 360.0, Language::German);
+        let texts_page = texts(&page);
+        for text in ["Bluetooth", "󰓛 Suche beenden", "Verbunden · 80 %", "Trennen", "Koppeln …", "Koppeln"] {
+            assert!(texts_page.contains(&text.to_owned()), "{text} missing in {texts_page:?}");
+        }
+        assert!(has(&page, ControlTarget::Device(0)) && !has(&page, ControlTarget::Device(1)), "pairing disables the button");
+        assert!(has(&page, ControlTarget::Search) && has(&page, ControlTarget::Back) && !has(&page, ControlTarget::Address(0)));
     }
 
     #[test]
-    fn particles_are_chosen_in_one_row_only_with_a_wallpaper() {
+    fn the_night_light_tile_says_its_mode() {
+        for (mode, text) in [(NightLight::Off, "Off"), (NightLight::On, "On"), (NightLight::Sun, "Follows the sun")] {
+            let content = content(
+                &ControlModel { night_light: mode, ..ControlModel::default() },
+                None,
+                &theme(),
+                &mut Mono,
+                360.0,
+                Language::English,
+            );
+            assert!(texts(&content).contains(&text.into()), "{text} for {mode:?}");
+        }
+    }
+
+    #[test]
+    fn the_wallpaper_page_is_there_only_with_a_picture() {
         let without = content(&ControlModel::default(), None, &theme(), &mut Mono, 360.0, Language::German);
-        assert!(!has(&without, ControlTarget::Particles(0)) && !texts(&without).contains(&"Wallpaper-Partikel".into()));
-        let model = ControlModel { particles: Some(2), ..ControlModel::default() };
-        let with = content(&model, None, &theme(), &mut Mono, 360.0, Language::English);
-        let texts = texts(&with);
-        for text in ["Wallpaper particles", "Off", "Dust", "Rain", "Snow"] {
+        assert!(!has(&without, ControlTarget::Page(ControlPage::Wallpaper)));
+        let model = ControlModel { particles: Some(2), glitch: 3, ..ControlModel::default() };
+        let main = content(&model, None, &theme(), &mut Mono, 360.0, Language::English);
+        assert!(has(&main, ControlTarget::Page(ControlPage::Wallpaper)) && !has(&main, ControlTarget::Particles(0)));
+        assert!(texts(&main).contains(&"Rain · Glitch often".into()), "{:?}", texts(&main));
+        let page = content(&ControlModel { page: ControlPage::Wallpaper, ..model }, None, &theme(), &mut Mono, 360.0, Language::English);
+        let texts = texts(&page);
+        for text in ["Wallpaper", "Particles for this wallpaper", "Glitch", "Off", "Dust", "Rain", "Snow", "Rare", "Medium", "Often"] {
             assert!(texts.contains(&text.to_owned()), "{text} missing in {texts:?}");
         }
-        let rects: Vec<Rect> = (0..4)
-            .map(|index| with.targets.iter().find(|(_, t)| *t == PanelTarget::Control(ControlTarget::Particles(index))).unwrap().0)
-            .collect();
-        assert!(rects.iter().all(|r| r.y == rects[0].y && r.y >= TILE_HEIGHT) && rects[3].right() <= 360.0 + 0.01, "{rects:?}");
-        // The rows below move down by the new section.
-        let settings = |c: &Content| c.targets.iter().find(|(_, t)| *t == PanelTarget::Control(ControlTarget::Settings)).unwrap().0.y;
-        assert!(settings(&with) > settings(&without));
+        // Each choice is one row of four buttons within the width.
+        for target in [ControlTarget::Particles as fn(usize) -> ControlTarget, ControlTarget::Glitch] {
+            let rects: Vec<Rect> =
+                (0..4).map(|index| page.targets.iter().find(|(_, t)| *t == PanelTarget::Control(target(index))).unwrap().0).collect();
+            assert!(rects.iter().all(|r| r.y == rects[0].y) && rects[3].right() <= 360.0 + 0.01, "{rects:?}");
+        }
+        assert!(has(&page, ControlTarget::Back) && !has(&page, ControlTarget::Settings));
     }
 
     #[test]
@@ -462,9 +623,10 @@ mod tests {
             }),
             ..ControlModel::default()
         };
-        let content = content(&model, None, &theme(), &mut Mono, 360.0, Language::English);
-        let texts = texts(&content);
-        assert!(texts.contains(&"Bluetooth is off".into()) && texts.contains(&"Off".into()), "{texts:?}");
-        assert!(!has(&content, ControlTarget::Search) && !has(&content, ControlTarget::Device(0)));
+        let main = content(&model, None, &theme(), &mut Mono, 360.0, Language::English);
+        assert!(texts(&main).contains(&"Off".into()), "{:?}", texts(&main));
+        let page = content(&ControlModel { page: ControlPage::Bluetooth, ..model }, None, &theme(), &mut Mono, 360.0, Language::English);
+        assert!(texts(&page).contains(&"Bluetooth is off".into()), "{:?}", texts(&page));
+        assert!(!has(&page, ControlTarget::Search) && !has(&page, ControlTarget::Device(0)));
     }
 }
