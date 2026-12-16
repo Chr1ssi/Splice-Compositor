@@ -188,6 +188,88 @@ impl EffectsConfig {
     }
 }
 
+/// What drifts over the wallpaper.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Particles {
+    #[default]
+    None,
+    Dust,
+    Rain,
+    Snow,
+}
+
+/// Animated wallpaper: short glitches and particles. Never drawn behind a fullscreen window or while locked.
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WallpaperEffectsConfig {
+    /// How often the wallpaper glitches, 0 (never) to 1 (every few seconds).
+    pub glitch: f32,
+    /// How far a glitch shifts and splits the picture.
+    pub glitch_strength: f32,
+    /// Particles for every wallpaper without a `[[wallpaper_rules]]` entry.
+    pub particles: Particles,
+    /// Brightness of each kind of particle.
+    pub dust: f32,
+    pub rain: f32,
+    pub snow: f32,
+}
+
+impl Default for WallpaperEffectsConfig {
+    fn default() -> Self {
+        Self { glitch: 0.0, glitch_strength: 1.0, particles: Particles::None, dust: 0.8, rain: 0.9, snow: 0.9 }
+    }
+}
+
+impl WallpaperEffectsConfig {
+    pub fn validate(&self) -> Result<()> {
+        if !(0.0..=1.0).contains(&self.glitch) {
+            return Err("wallpaper_effects.glitch must be between 0.0 and 1.0".into());
+        }
+        if !(0.1..=2.0).contains(&self.glitch_strength) {
+            return Err("wallpaper_effects.glitch_strength must be between 0.1 and 2.0".into());
+        }
+        for (name, value) in [("dust", self.dust), ("rain", self.rain), ("snow", self.snow)] {
+            if !(0.0..=2.0).contains(&value) {
+                return Err(format!("wallpaper_effects.{name} must be between 0.0 and 2.0").into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Brightness of `particles`; 0 for none.
+    pub fn strength(&self, particles: Particles) -> f32 {
+        match particles {
+            Particles::None => 0.0,
+            Particles::Dust => self.dust,
+            Particles::Rain => self.rain,
+            Particles::Snow => self.snow,
+        }
+    }
+}
+
+/// Particles for wallpapers whose file name matches `file` (`*` wildcards).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WallpaperRule {
+    pub file: String,
+    pub particles: Particles,
+}
+
+impl WallpaperRule {
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.file.trim().is_empty() {
+            return Err("file must not be empty".into());
+        }
+        Ok(())
+    }
+}
+
+/// The particles for the wallpaper file `name`: the last matching rule's, else the default.
+pub fn wallpaper_particles(rules: &[WallpaperRule], default: Particles, name: &str) -> Particles {
+    rules.iter().rev().find(|rule| crate::glob(&rule.file, name)).map_or(default, |rule| rule.particles)
+}
+
 /// Frame pacing of the hardware backend.
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]

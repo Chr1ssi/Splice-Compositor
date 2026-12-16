@@ -39,6 +39,7 @@ mod shutdown;
 mod state;
 mod udev;
 mod wallpaper;
+mod wallpaper_effects;
 mod winit;
 mod xwayland;
 

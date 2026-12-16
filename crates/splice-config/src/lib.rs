@@ -15,7 +15,8 @@ pub use keys::{Modifiers, parse_key};
 pub use rules::{Placement, Rule, Subject, any_blocks_capture, blocks_capture, confines_pointer, glob, opacity, resolve, video};
 pub use sections::{
     AccelProfile, AppearanceConfig, EffectsConfig, HexColor, IdleConfig, InputConfig, KeyboardConfig, NightLightConfig, OutputConfig,
-    OutputMode, OutputTransform, RenderConfig, ShellStyle, VrrConfig,
+    OutputMode, OutputTransform, Particles, RenderConfig, ShellStyle, VrrConfig, WallpaperEffectsConfig, WallpaperRule,
+    wallpaper_particles,
 };
 use serde::Deserialize;
 use splice_layout::MAX_NUMBER;
@@ -103,6 +104,9 @@ pub struct Config {
     pub input: InputConfig,
     pub effects: EffectsConfig,
     pub rules: Vec<Rule>,
+    pub wallpaper_effects: WallpaperEffectsConfig,
+    /// Particles per wallpaper, in place of `wallpaper_effects.particles`.
+    pub wallpaper_rules: Vec<WallpaperRule>,
     /// Run Xwayland for legacy X11 apps (Steam, older games). It starts with the first X11 client.
     pub xwayland: bool,
     /// Native output setup (kanshi and wlr-randr work too).
@@ -169,6 +173,8 @@ impl Default for Config {
             input: InputConfig::default(),
             effects: EffectsConfig::default(),
             rules: Vec::new(),
+            wallpaper_effects: WallpaperEffectsConfig::default(),
+            wallpaper_rules: Vec::new(),
             xwayland: true,
             outputs: Vec::new(),
             builtin_shell: true,
@@ -388,6 +394,7 @@ impl Config {
         config.render.validate()?;
         config.input.validate()?;
         config.effects.validate()?;
+        config.wallpaper_effects.validate()?;
         if !non_empty(&config.terminal) {
             return Err("terminal must contain a program, e.g. [\"foot\"]".into());
         }
@@ -410,6 +417,9 @@ impl Config {
         }
         for (index, rule) in config.rules.iter().enumerate() {
             rule.validate().map_err(|error| format!("rules[{}]: {error}", index + 1))?;
+        }
+        for (index, rule) in config.wallpaper_rules.iter().enumerate() {
+            rule.validate().map_err(|error| format!("wallpaper_rules[{}]: {error}", index + 1))?;
         }
         if !std::path::Path::new(&config.screenshot_directory).is_absolute() {
             return Err("screenshot_directory must be an absolute path".into());
@@ -685,6 +695,12 @@ mod tests {
             "[effects]\nanimation_ms = 5000",
             "[effects]\nshadow = 100",
             "[effects]\nblur = 17",
+            "[wallpaper_effects]\nglitch = 1.5",
+            "[wallpaper_effects]\nglitch_strength = 0",
+            "[wallpaper_effects]\nsnow = -1",
+            "[wallpaper_effects]\nparticles = 'hail'",
+            "[[wallpaper_rules]]\nfile = ''\nparticles = 'snow'",
+            "[[wallpaper_rules]]\nfile = 'a.jpg'",
             "[[rules]]\napp_id = 'a'\nopacity = 1.5",
             "[render]\nmargin_ms = 40",
             "[render]\nmargin_ms = -1",
@@ -706,6 +722,40 @@ mod tests {
         ] {
             assert!(Config::parse(text).is_err(), "accepted {text}");
         }
+    }
+
+    #[test]
+    fn wallpaper_particles_come_from_the_last_matching_rule() {
+        let config = Config::parse(
+            r#"
+            [wallpaper_effects]
+            glitch = 0.4
+            particles = "dust"
+            snow = 1.2
+            [[wallpaper_rules]]
+            file = "winter-*"
+            particles = "snow"
+            [[wallpaper_rules]]
+            file = "winter-city.jpg"
+            particles = "rain"
+            [[wallpaper_rules]]
+            file = "*.png"
+            particles = "none"
+            "#,
+        )
+        .unwrap();
+        let effects = &config.wallpaper_effects;
+        let particles = |name| wallpaper_particles(&config.wallpaper_rules, effects.particles, name);
+        assert_eq!(particles("winter-forest.jpg"), Particles::Snow);
+        assert_eq!(particles("winter-city.jpg"), Particles::Rain);
+        assert_eq!(particles("winter-forest.png"), Particles::None);
+        assert_eq!(particles("street.jpg"), Particles::Dust);
+        assert_eq!(effects.strength(Particles::Snow), 1.2);
+        assert_eq!(effects.strength(Particles::None), 0.0);
+        // Off unless configured.
+        let defaults = Config::default();
+        assert_eq!(defaults.wallpaper_effects.glitch, 0.0);
+        assert_eq!(defaults.wallpaper_effects.particles, Particles::None);
     }
 
     #[test]

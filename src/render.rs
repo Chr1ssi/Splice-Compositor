@@ -41,6 +41,10 @@ render_elements! {
     Overlay=SolidColorRenderElement,
     /// The part of the wallpaper on an output.
     Wallpaper=smithay::backend::renderer::element::texture::TextureRenderElement<smithay::backend::renderer::gles::GlesTexture>,
+    /// The wallpaper during a glitch (`wallpaper_effects`).
+    Glitch=smithay::backend::renderer::gles::element::TextureShaderElement,
+    /// Particles drifting over the wallpaper (`wallpaper_effects`).
+    Particles=PixelShaderElement,
     /// The blurred wallpaper behind a translucent window.
     Backdrop=crate::effects::Rounded<CropRenderElement<smithay::backend::renderer::element::texture::TextureRenderElement<smithay::backend::renderer::gles::GlesTexture>>>,
     /// A managed window with rounded corners.
@@ -66,6 +70,8 @@ impl OutputElement {
             Self::Ring(_) => "border ring",
             Self::Overlay(_) => "screenshot overlay",
             Self::Wallpaper(_) => "wallpaper",
+            Self::Glitch(_) => "glitched wallpaper",
+            Self::Particles(_) => "wallpaper particles",
             Self::Backdrop(_) => "blurred backdrop",
             Self::Rounded(_) => "rounded window",
             Self::Surface(_) => "surface",
@@ -151,6 +157,7 @@ impl State {
         elements.extend(self.magnifier_elements(output).into_iter().map(OutputElement::from));
         elements.extend(self.overlay_elements(output).into_iter().map(OutputElement::from));
         self.wallpaper_prepare(renderer);
+        self.wallpaper_effects_prepare(renderer, output);
         self.wallpaper_picker_prepare(renderer);
         if self.session_lock.is_own() {
             self.lock_prepare(renderer);
@@ -316,7 +323,8 @@ impl State {
         elements.extend(regular);
         elements.extend(behind);
         elements.extend(layer_elements(renderer, &[Layer::Bottom, Layer::Background]));
-        elements.extend(self.wallpaper_elements(renderer, output));
+        // With its effects; `background_elements` (the blur's source) keeps the still picture.
+        elements.extend(self.wallpaper_scene_elements(renderer, output));
         elements
     }
 

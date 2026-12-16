@@ -17,7 +17,7 @@ use smithay::{
         renderer::{
             ImportMem, Renderer,
             element::{Id, Kind, texture::TextureRenderElement},
-            gles::{GlesRenderer, GlesTexture},
+            gles::{GlesRenderer, GlesTexProgram, GlesTexture, Uniform, element::TextureShaderElement},
         },
     },
     output::Output,
@@ -220,8 +220,43 @@ impl State {
         elements
     }
 
+    /// The chosen wallpaper's file name, for `[[wallpaper_rules]]`.
+    pub fn wallpaper_file_name(&self) -> Option<&str> {
+        self.wallpaper.file.as_ref()?.0.file_name()?.to_str()
+    }
+
+    /// The part of the wallpaper on `output` drawn through the glitch shader (`wallpaper_effects`); `None` while
+    /// there is no picture or a new one fades in.
+    pub fn wallpaper_glitch_element(
+        &self,
+        renderer: &GlesRenderer,
+        output: &Output,
+        program: GlesTexProgram,
+        seed: f32,
+        strength: f32,
+    ) -> Option<OutputElement> {
+        let picture = self.wallpaper.picture.as_ref().filter(|_| self.wallpaper.fading.is_none())?;
+        let texture = self.wallpaper_texture(renderer, output, picture, None)?;
+        let uniforms = vec![
+            Uniform::new("tex_size", (picture.size.w as f32, picture.size.h as f32)),
+            Uniform::new("seed", seed),
+            Uniform::new("strength", strength),
+        ];
+        Some(OutputElement::from(TextureShaderElement::new(texture, program, uniforms)))
+    }
+
     /// One picture's part on `output`, with `alpha` (not opaque then) while it fades in.
     fn wallpaper_element(&self, renderer: &GlesRenderer, output: &Output, picture: &Picture, alpha: Option<f32>) -> Option<OutputElement> {
+        self.wallpaper_texture(renderer, output, picture, alpha).map(OutputElement::from)
+    }
+
+    fn wallpaper_texture(
+        &self,
+        renderer: &GlesRenderer,
+        output: &Output,
+        picture: &Picture,
+        alpha: Option<f32>,
+    ) -> Option<TextureRenderElement<GlesTexture>> {
         let (desktop, _) = self.desktop_area()?;
         let geo = self.space.output_geometry(output)?;
         // Texture pixels per logical pixel of the desktop (also right while a newer picture is on its way).
@@ -231,7 +266,7 @@ impl State {
             (f64::from(geo.loc.x - desktop.loc.x) * fx, f64::from(geo.loc.y - desktop.loc.y) * fy).into(),
             (f64::from(geo.size.w) * fx, f64::from(geo.size.h) * fy).into(),
         );
-        Some(OutputElement::from(TextureRenderElement::from_static_texture(
+        Some(TextureRenderElement::from_static_texture(
             picture.id.clone(),
             renderer.context_id(),
             Point::<f64, Physical>::from((0.0, 0.0)),
@@ -243,6 +278,6 @@ impl State {
             Some(geo.size),
             (picture.opaque && alpha.is_none()).then(|| vec![Rectangle::from_size(picture.size)]),
             Kind::Unspecified,
-        )))
+        ))
     }
 }

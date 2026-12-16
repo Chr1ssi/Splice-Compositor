@@ -66,6 +66,19 @@
 # app_id = "librewolf"
 # video = true
 
+# Bewegtes Wallpaper (nie hinter Vollbildfenstern und nicht auf dem Sperrbildschirm).
+#[wallpaper_effects]
+#glitch = 0.4              # wie oft das Bild kurz zerreißt: 0 = nie, 1 = alle paar Sekunden
+#glitch_strength = 1.0     # wie weit es verschoben und farblich aufgespalten wird (0.1-2.0)
+#particles = "dust"        # "none", "dust", "rain" oder "snow" für Wallpaper ohne eigene Regel
+#dust = 0.8                # Helligkeit je Partikelart (0.0-2.0)
+#rain = 0.9
+#snow = 0.9
+# Partikel pro Wallpaper (Dateiname, `*` als Platzhalter; die letzte passende Regel gilt):
+#[[wallpaper_rules]]
+#file = "wallhaven-lyj56q.jpg"
+#particles = "snow"
+
 # Nur Smithay-Compositor (Hardware): Frames so spaet wie moeglich vor dem Vblank
 # rendern, damit sie den neuesten Client-Inhalt zeigen (weniger Latenz). Bei VRR
 # inaktiv. margin_ms ist die Reserve zusaetzlich zur gemessenen Renderzeit.

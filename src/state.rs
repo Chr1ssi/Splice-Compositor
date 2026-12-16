@@ -84,6 +84,7 @@ pub struct State {
     pub blur_programs: Option<crate::blur::Programs>,
     pub blur_failed: bool,
     pub wallpaper: crate::wallpaper::Wallpaper,
+    pub wallpaper_effects: crate::wallpaper_effects::WallpaperEffects,
     pub foreign_toplevels: smithay::wayland::foreign_toplevel_list::ForeignToplevelListState,
     pub image_capture: crate::image_capture::ImageCaptureState,
     pub output_management: crate::output_management::OutputManagement,
@@ -296,6 +297,7 @@ impl State {
             blur_programs: None,
             blur_failed: false,
             wallpaper: crate::wallpaper::Wallpaper::new(&loop_handle, &config),
+            wallpaper_effects: crate::wallpaper_effects::WallpaperEffects::new(),
             foreign_toplevels: smithay::wayland::foreign_toplevel_list::ForeignToplevelListState::new::<State>(&dh),
             image_capture: Default::default(),
             output_management: Default::default(),
@@ -367,6 +369,7 @@ impl State {
             config,
         };
         state.install_bindings();
+        state.wallpaper_effects_reload();
         state
     }
 
@@ -439,6 +442,7 @@ impl State {
         self.blur_reset();
         self.blur_failed = false;
         self.wallpaper_reload();
+        self.wallpaper_effects_reload();
         self.shell_reload_theme();
         self.install_bindings();
         self.refresh();

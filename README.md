@@ -56,7 +56,7 @@ und die Terminalfarben behalten ihre Rolle (rot bleibt rot), drehen sich aber zu
 
 Der Shell-Stil `[appearance] style = "cyberdeck"` zeichnet abgeschrägte statt gerundete Ecken und lässt die Wallpaper-Farben kräftiger leuchten (`docs/shell.md`).
 
-Außerdem: Effekte (abgerundete Ecken, Transparenz für alle Fenster außer Videos, Schatten, Animationen samt Überblendung beim Wallpaper-Wechsel, Xray-Blur; siehe
+Außerdem: Effekte (abgerundete Ecken, Transparenz für alle Fenster außer Videos, Schatten, Animationen samt Überblendung beim Wallpaper-Wechsel, Xray-Blur, bewegtes Wallpaper mit Glitches und Partikeln; siehe
 `docs/effects.md`), eingebaute Screenshots (`Super+s`) und eine Workspace-Übersicht (`Super+Tab`).
 Ragen gekachelte Fenster über den linken oder rechten Rand eines Monitors hinaus, zeichnet der Compositor dort
 einen 5 Pixel breiten Streifen in der Farbe des aktiven Rahmens und hält ihn frei von Fenstern (früher zwei
@@ -119,6 +119,7 @@ PYTHONPATH=tests python3 tests/edge_markers_smoke.py  # Randstreifen, wenn Fenst
 PYTHONPATH=tests python3 tests/output_management_smoke.py  # wlr-randr: Position/Skalierung
 PYTHONPATH=tests python3 tests/image_capture_smoke.py # Fenster-/Monitoraufnahme (crates/splice-capture-test)
 PYTHONPATH=tests python3 tests/effects_smoke.py       # runde Ecken, Transparenz, Schatten, Fade, Blur (braucht swaybg)
+PYTHONPATH=tests python3 tests/wallpaper_effects_smoke.py  # Partikel, Wallpaper-Regeln, Glitches
 PYTHONPATH=tests python3 tests/screenshot_smoke.py    # eingebaute Screenshots
 PYTHONPATH=tests python3 tests/overview_smoke.py      # Workspace-Übersicht
 PYTHONPATH=tests python3 tests/layer_focus_smoke.py    # Launcher/Picker bekommen die Tastatur ohne Klick

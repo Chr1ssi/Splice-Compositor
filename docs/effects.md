@@ -48,6 +48,36 @@ opacity = 0.92
   sie nicht oder schlägt die Berechnung fehl, steht einmal eine Warnung im Log und der Effekt bleibt
   bis zum nächsten Neuladen der Konfiguration aus.
 
+## Bewegtes Wallpaper
+
+Das Wallpaper kann kurz „glitchen“ (in Bänder zerreißen, verrutschen, die Farbkanäle aufspalten) und Partikel
+tragen: Staub, der aufsteigt und funkelt, Regen oder Schnee. Beides ist standardmäßig aus:
+
+```toml
+[wallpaper_effects]
+glitch = 0.4              # wie oft: 0 = nie, 1 = alle paar Sekunden (im Mittel 40 s bis 3 s)
+glitch_strength = 1.0     # wie weit verschoben und aufgespalten wird (0.1-2.0)
+particles = "dust"        # "none", "dust", "rain" oder "snow" für Wallpaper ohne eigene Regel
+dust = 0.8                # Helligkeit je Partikelart (0.0-2.0)
+rain = 0.9
+snow = 0.9
+
+[[wallpaper_rules]]       # Partikel pro Wallpaper: Dateiname, `*` als Platzhalter
+file = "wallhaven-lyj56q.jpg"
+particles = "snow"
+```
+
+- Von mehreren passenden `[[wallpaper_rules]]` gilt die letzte. Ohne gewähltes Wallpaper gilt `particles`.
+- Die Partikel laufen in Desktop-Koordinaten über alle Monitore durch. Staub schimmert leicht in der Farbe des aktiven Rahmens,
+  Regen und Schnee bleiben weiß.
+- **Kosten**: Die Partikel bewegen sich 30-mal pro Sekunde und lassen dafür die Monitore neu zeichnen, auf denen sie
+  zu sehen sind; ein Mausklick oder neuer Fensterinhalt bewegt sie nicht zusätzlich. Ein Glitch dauert 120-450 ms und
+  zeichnet in dieser Zeit etwa alle 80 ms ein neues Bild, dazwischen kostet er nichts.
+- **Nie** auf einem Monitor mit Vollbildfenster (Spiele behalten Direct Scanout und ihr Timing) und nicht, solange
+  die Sitzung gesperrt ist. Der Blur hinter durchsichtigen Fenstern zeigt immer das ruhige Wallpaper.
+- Kompilieren die Shader nicht, steht einmal eine Warnung im Log und das Wallpaper bleibt still bis zum nächsten
+  Neuladen der Konfiguration.
+
 ## Screenshots
 
 | Taste | Wirkung |
