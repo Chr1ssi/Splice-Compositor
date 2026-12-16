@@ -297,7 +297,7 @@ impl State {
             blur_programs: None,
             blur_failed: false,
             wallpaper: crate::wallpaper::Wallpaper::new(&loop_handle, &config),
-            wallpaper_effects: crate::wallpaper_effects::WallpaperEffects::new(),
+            wallpaper_effects: crate::wallpaper_effects::WallpaperEffects::new(crate::wallpaper_effects::load_chosen()),
             foreign_toplevels: smithay::wayland::foreign_toplevel_list::ForeignToplevelListState::new::<State>(&dh),
             image_capture: Default::default(),
             output_management: Default::default(),

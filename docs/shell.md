@@ -84,7 +84,8 @@ durchsucht cosmic-text jede Schrift des gesuchten Gewichts und behält sie im Sp
 - **Panels** unter der Bar (rechts für Audio, Commandcenter und Benachrichtigungen, mittig für
   Medien und Kalender), eins zur Zeit; ein Klick hinein gibt ihm die Tastatur (Escape schließt), ein Klick daneben
   schließt es, das Mausrad scrollt es, wenn der Monitor zu niedrig ist.
-- **Commandcenter**: Kacheln für Bluetooth und Nachtlicht, die lokalen IPv4-Adressen (alle fünf Sekunden über `ip`,
+- **Commandcenter**: Kacheln für Bluetooth und Nachtlicht, mit einem Wallpaper-Bild die Wallpaper-Partikel (Aus,
+  Staub, Regen, Schnee, siehe [Bewegtes Wallpaper](effects.md#bewegtes-wallpaper)), die lokalen IPv4-Adressen (alle fünf Sekunden über `ip`,
   solange das Panel offen ist; ein Klick kopiert eine mit `wl-copy`) und die Bluetooth-Geräte mit Akkustand zum
   Verbinden und Trennen; „Suchen“ findet neue, „Koppeln“ vertraut ihnen zuerst, damit sie sich später selbst verbinden.
   Das Nachtlicht hält `gammastep -O 4000` am Laufen, solange es an ist, und merkt sich die Wahl in

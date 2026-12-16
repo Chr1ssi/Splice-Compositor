@@ -10,9 +10,13 @@
 //!
 //! Neither is drawn on an output showing a fullscreen window (games keep direct scanout and their
 //! frame pacing) or while the session is locked, and neither feeds the blur (`background_elements`).
+//!
+//! The particles chosen in the command center are kept per wallpaper file in
+//! `$XDG_STATE_HOME/splice/wallpaper-particles` and come before `[[wallpaper_rules]]`.
 use std::{
     collections::HashMap,
     hash::BuildHasher,
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -52,6 +56,8 @@ pub struct WallpaperEffects {
     glitch_timer: Option<RegistrationToken>,
     glitch: Option<Glitch>,
     random: u64,
+    /// The particles chosen in the command center, by wallpaper file name.
+    chosen: HashMap<String, Particles>,
 }
 
 struct Programs {
@@ -67,7 +73,8 @@ struct Glitch {
 }
 
 impl WallpaperEffects {
-    pub fn new() -> Self {
+    /// `chosen`: the saved choices (`load_chosen`).
+    pub fn new(chosen: HashMap<String, Particles>) -> Self {
         Self {
             programs: None,
             failed: false,
@@ -78,6 +85,7 @@ impl WallpaperEffects {
             glitch: None,
             // No rand crate for this: std's per-process random hasher keys are enough to vary the moments.
             random: std::collections::hash_map::RandomState::new().hash_one(0u8),
+            chosen,
         }
     }
 
@@ -96,6 +104,52 @@ impl WallpaperEffects {
 fn glitch_interval(glitch: f32, random: f64) -> Duration {
     let mean = 40.0 + (3.0 - 40.0) * f64::from(glitch.clamp(0.0, 1.0));
     Duration::from_secs_f64(mean * (0.4 + 1.2 * random))
+}
+
+fn particles_name(particles: Particles) -> &'static str {
+    match particles {
+        Particles::None => "none",
+        Particles::Dust => "dust",
+        Particles::Rain => "rain",
+        Particles::Snow => "snow",
+    }
+}
+
+fn chosen_path() -> Option<PathBuf> {
+    Some(splice_config::state_dir()?.join("wallpaper-particles"))
+}
+
+/// One line per wallpaper: `kind file name` (the name last, it may hold spaces). Lines that do not parse are left out.
+fn parse_chosen(text: &str) -> HashMap<String, Particles> {
+    text.lines()
+        .filter_map(|line| {
+            let (kind, name) = line.split_once(' ')?;
+            let particles =
+                [Particles::None, Particles::Dust, Particles::Rain, Particles::Snow].into_iter().find(|p| particles_name(*p) == kind)?;
+            (!name.is_empty()).then(|| (name.to_owned(), particles))
+        })
+        .collect()
+}
+
+fn format_chosen(chosen: &HashMap<String, Particles>) -> String {
+    let mut entries: Vec<_> = chosen.iter().collect();
+    entries.sort_by(|a, b| a.0.cmp(b.0));
+    entries.iter().map(|(name, particles)| format!("{} {name}\n", particles_name(**particles))).collect()
+}
+
+/// The particles chosen in the command center in earlier sessions.
+pub fn load_chosen() -> HashMap<String, Particles> {
+    chosen_path().and_then(|path| std::fs::read_to_string(path).ok()).map(|text| parse_chosen(&text)).unwrap_or_default()
+}
+
+fn save_chosen(chosen: &HashMap<String, Particles>) {
+    let Some(path) = chosen_path() else { return };
+    // Written beside and renamed over, so a crash never leaves half a file.
+    let partial = path.with_extension("new");
+    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&partial, format_chosen(chosen)));
+    if let Err(error) = written.and_then(|()| std::fs::rename(&partial, &path)) {
+        tracing::warn!("cannot keep the wallpaper particles in {}: {error}", path.display());
+    }
 }
 
 /// How the shader tells the particles apart.
@@ -280,10 +334,32 @@ impl State {
     fn wallpaper_particles(&self) -> (Particles, f32) {
         let effects = &self.config.wallpaper_effects;
         let particles = match self.wallpaper_file_name() {
-            Some(name) => splice_config::wallpaper_particles(&self.config.wallpaper_rules, effects.particles, name),
+            Some(name) => match self.wallpaper_effects.chosen.get(name) {
+                Some(&chosen) => chosen,
+                None => splice_config::wallpaper_particles(&self.config.wallpaper_rules, effects.particles, name),
+            },
             None => effects.particles,
         };
         (particles, effects.strength(particles))
+    }
+
+    /// The particles of the current wallpaper, for the command center; `None` without a picture (a choice is
+    /// kept per wallpaper file).
+    pub fn wallpaper_particles_shown(&self) -> Option<Particles> {
+        self.wallpaper_file_name()?;
+        Some(self.wallpaper_particles().0)
+    }
+
+    /// The command center chose `particles` for the current wallpaper: keep it for this file and show it.
+    pub fn wallpaper_particles_choose(&mut self, particles: Particles) {
+        let Some(name) = self.wallpaper_file_name().map(str::to_owned) else { return };
+        if self.wallpaper_effects.chosen.insert(name, particles) != Some(particles) {
+            save_chosen(&self.wallpaper_effects.chosen);
+        }
+        // A redraw builds the particle element and starts the timer, or (switched off) takes the last
+        // particles off the screen: the timer stops without another frame.
+        self.queue_redraw_all();
+        self.shell_changed();
     }
 
     /// Whether `output` shows the wallpaper in a way effects may run on: not locked, no fullscreen window there.
@@ -488,10 +564,21 @@ mod tests {
 
     #[test]
     fn random_numbers_stay_in_range() {
-        let mut effects = WallpaperEffects::new();
+        let mut effects = WallpaperEffects::new(HashMap::new());
         let numbers: Vec<f64> = (0..1000).map(|_| effects.random()).collect();
         assert!(numbers.iter().all(|n| (0.0..1.0).contains(n)));
         // Spread over the range, not stuck.
         assert!(numbers.iter().any(|&n| n < 0.1) && numbers.iter().any(|&n| n > 0.9));
+    }
+
+    #[test]
+    fn chosen_particles_survive_the_file() {
+        let chosen = HashMap::from([("night city.jpg".to_owned(), Particles::Rain), ("a.png".to_owned(), Particles::None)]);
+        let text = format_chosen(&chosen);
+        assert_eq!(text, "none a.png\nrain night city.jpg\n");
+        assert_eq!(parse_chosen(&text), chosen);
+        // Unknown kinds, missing names and junk are left out.
+        let parsed = parse_chosen("hail x.png\nsnow \nsnow\n\ndust b.jpg\n");
+        assert_eq!(parsed, HashMap::from([("b.jpg".to_owned(), Particles::Dust)]));
     }
 }

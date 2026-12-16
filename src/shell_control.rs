@@ -1,5 +1,6 @@
 //! The command center's own parts in the built-in shell: the night light (gammastep keeps the warm screen as long
-//! as it runs, the choice is kept across logins in `$XDG_STATE_HOME/splice/night-light`), the local IPv4 addresses
+//! as it runs, the choice is kept across logins in `$XDG_STATE_HOME/splice/night-light`), the wallpaper's particles
+//! (`wallpaper_effects`), the local IPv4 addresses
 //! (asked of `ip` every five seconds while the command center is open) and copying one
 //! of them, what its clicks do, and the way to the settings app.
 use std::time::Duration;
@@ -8,6 +9,7 @@ use smithay::reexports::calloop::{
     channel,
     timer::{TimeoutAction, Timer},
 };
+use splice_config::Particles;
 use splice_shell_protocol::{Bluetooth, Command};
 use splice_ui::{
     bar::Panel,
@@ -21,6 +23,8 @@ const SETTINGS: &str = "splice-settings";
 /// How long "Kopiert" stands instead of the address.
 const COPIED: Duration = Duration::from_millis(1500);
 const ADDRESSES_EVERY: Duration = Duration::from_secs(5);
+/// The particles of the command center's buttons, in their order (`ControlModel::particles`).
+const PARTICLES: [Particles; 4] = [Particles::None, Particles::Dust, Particles::Rain, Particles::Snow];
 
 #[derive(Default)]
 pub struct Control {
@@ -213,6 +217,11 @@ impl State {
                 }
             }
             ControlTarget::NightLight => self.night_light_set(!self.shell.control.night_light),
+            ControlTarget::Particles(index) => {
+                if let Some(&particles) = PARTICLES.get(index) {
+                    self.wallpaper_particles_choose(particles);
+                }
+            }
             ControlTarget::Address(index) => {
                 if let Some((_, address)) = self.shell.control.addresses.get(index).cloned() {
                     self.address_copy(address);
@@ -248,7 +257,14 @@ impl State {
     pub fn control_model(&self) -> ControlModel {
         let adapter = self.shell.services.status.bluetooth.as_ref().map(adapter_view);
         let control = &self.shell.control;
-        ControlModel { adapter, night_light: control.night_light, addresses: control.addresses.clone(), copied: control.copied.clone() }
+        let particles = self.wallpaper_particles_shown().and_then(|shown| PARTICLES.iter().position(|&p| p == shown));
+        ControlModel {
+            adapter,
+            night_light: control.night_light,
+            particles,
+            addresses: control.addresses.clone(),
+            copied: control.copied.clone(),
+        }
     }
 }
 

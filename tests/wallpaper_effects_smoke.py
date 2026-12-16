@@ -1,10 +1,11 @@
 """Animated wallpaper ([wallpaper_effects]): particles move over a still picture, a rule turns them off for one
-wallpaper, and glitches tear the picture for a moment and leave it as it was.
+wallpaper, the command center switches them for the wallpaper (rain, then off, snow kept for the next session),
+and glitches tear the picture for a moment and leave it as it was.
 
 Needs grim and ImageMagick. Run from the repository root with $DISPLAY set:
     PYTHONPATH=tests python3 tests/wallpaper_effects_smoke.py
 """
-import subprocess, tempfile, time
+import os, subprocess, tempfile, time
 from smoke_support import Compositor, wait
 
 
@@ -48,6 +49,65 @@ first = shot(env)
 time.sleep(0.5)
 assert bright(first) == 0 and shot(env)[2] == first[2], "particles despite the rule"
 assert comp.stop()
+
+# The command center chooses the particles of this wallpaper; the choice outlasts the session.
+# Where its targets are on 1280x800 (with the bar's gear left of the bell, the volume showing "—").
+CONTROL_BUTTON = (1134, 22)
+RAIN_BUTTON = (1117, 227)
+OFF_BUTTON = (935, 227)
+SNOW_BUTTON = (1209, 227)
+state = tempfile.mkdtemp()
+shell_env = {"LANG": "de_DE.UTF-8", "PIPEWIRE_RUNTIME_DIR": "/nonexistent", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent",
+             "XDG_STATE_HOME": state}
+
+
+def desktop(env):
+    """Left of the command center, below the bar: only wallpaper and particles."""
+    png = subprocess.run(["grim", "-g", "0,60 800x700", "-"], env=env, check=True, timeout=15, capture_output=True).stdout
+    rgb = subprocess.run(["convert", "png:-", "-depth", "8", "rgb:-"], input=png, check=True, capture_output=True).stdout
+    return 800, 700, rgb
+
+
+def click(x, y):
+    subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "1"], check=True)
+    time.sleep(0.4)
+
+
+def chosen():
+    path = f"{state}/splice/wallpaper-particles"
+    return open(path).read() if os.path.exists(path) else ""
+
+
+def shell():
+    return Compositor(config='[wallpaper_effects]\nrain = 2.0\nsnow = 2.0\n',
+                      top=f'builtin_shell = true\nwallpaper_directory = "{images}"\n', extra_env=shell_env)
+
+
+comp = shell()
+env = comp.env()
+time.sleep(3)
+assert bright(desktop(env)) == 0, "particles before any were chosen"
+click(*CONTROL_BUTTON)
+time.sleep(1)
+click(*RAIN_BUTTON)
+assert wait(lambda: bright(desktop(env)) > 50, 10), "no rain after the click"
+assert chosen() == "rain night.png\n", chosen()
+first = desktop(env)
+time.sleep(0.5)
+assert desktop(env)[2] != first[2], "the rain does not fall"
+# Off: the last particles leave the screen too (the timer stops without drawing).
+click(*OFF_BUTTON)
+assert wait(lambda: bright(desktop(env)) == 0, 10), "particles stay after switching them off"
+assert chosen() == "none night.png\n", chosen()
+click(*SNOW_BUTTON)
+assert wait(lambda: bright(desktop(env)) > 50, 10), "no snow after the click"
+assert comp.stop()
+# The next session starts with snow for this wallpaper, without a click.
+comp = shell()
+env = comp.env()
+assert wait(lambda: bright(desktop(env)) > 50, 15), "the choice was not kept"
+assert comp.stop()
+print("command center OK")
 
 # Glitches over vertical stripes: now and then a screenshot is not the plain picture, and the plain picture
 # comes back. A glitch tears the picture for 120-450 ms every 1.2-4.8 s here.

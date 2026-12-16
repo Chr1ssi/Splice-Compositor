@@ -68,6 +68,11 @@ particles = "snow"
 ```
 
 - Von mehreren passenden `[[wallpaper_rules]]` gilt die letzte. Ohne gewähltes Wallpaper gilt `particles`.
+- **Im Commandcenter** (Zeile „Wallpaper-Partikel“) lassen sich die Partikel für das aktuelle Wallpaper umschalten,
+  ohne die Konfiguration anzufassen. Die Wahl gilt nur für diese Bilddatei, bleibt über Neustarts erhalten
+  (`$XDG_STATE_HOME/splice/wallpaper-particles`, eine Zeile `art dateiname` je Wallpaper) und geht den
+  `[[wallpaper_rules]]` und `particles` vor. Löschen der Zeile (oder der Datei) gibt das Wallpaper wieder der
+  Konfiguration zurück. Die Helligkeit kommt weiter aus `dust`, `rain` und `snow`.
 - Die Partikel laufen in Desktop-Koordinaten über alle Monitore durch. Staub schimmert leicht in der Farbe des aktiven Rahmens,
   Regen und Schnee bleiben weiß.
 - **Kosten**: Die Partikel bewegen sich 30-mal pro Sekunde und lassen dafür die Monitore neu zeichnen, auf denen sie

@@ -1,5 +1,5 @@
-//! The command center's content: tiles that switch Bluetooth and the night light, the local
-//! IPv4 addresses (a click copies one), the Bluetooth devices to connect, disconnect or pair, with a search for
+//! The command center's content: tiles that switch Bluetooth and the night light, the particles over the
+//! current wallpaper, the local IPv4 addresses (a click copies one), the Bluetooth devices to connect, disconnect or pair, with a search for
 //! new ones, and the way to the settings app.
 use crate::{
     Align, Color, Measure, Node, Rect, Scene, TextStyle, Theme,
@@ -37,6 +37,9 @@ pub struct AdapterView {
 pub struct ControlModel {
     pub adapter: Option<AdapterView>,
     pub night_light: bool,
+    /// The current wallpaper's particles, by their button: 0 none, 1 dust, 2 rain, 3 snow. No choice without a
+    /// wallpaper picture.
+    pub particles: Option<usize>,
     /// Device and address.
     pub addresses: Vec<(String, String)>,
     /// The address just copied (it says so for a moment).
@@ -47,6 +50,8 @@ pub struct ControlModel {
 pub enum ControlTarget {
     Bluetooth,
     NightLight,
+    /// Choose the particles of this button (as in `ControlModel::particles`) for the current wallpaper.
+    Particles(usize),
     /// Copy the address at this index.
     Address(usize),
     Search,
@@ -178,6 +183,22 @@ pub fn content(
         }
     }
     let mut y = TILE_HEIGHT + SECTION_SPACING;
+
+    // The particles over the wallpaper: a button per kind, the current one marked.
+    if let Some(current) = model.particles {
+        y += content.heading(theme, measure, y, width, tr("Wallpaper-Partikel")) + SPACING;
+        let names = [tr("Aus"), tr("Staub"), tr("Regen"), tr("Schnee")];
+        let button_w = (width - (names.len() - 1) as f32 * SPACING) / names.len() as f32;
+        for (index, name) in names.into_iter().enumerate() {
+            let rect = Rect::new(index as f32 * (button_w + SPACING), y, button_w, BUTTON_HEIGHT);
+            let target = PanelTarget::Control(ControlTarget::Particles(index));
+            let mut scene: Scene<()> = Scene::new(rect.w, 0.0);
+            button_shape(&mut scene, theme, rect, name, false, index == current, false, hover == Some(&target));
+            content.nodes.extend(scene.nodes);
+            content.target(rect, target);
+        }
+        y += BUTTON_HEIGHT + SECTION_SPACING;
+    }
 
     // The network: one card, a row per address.
     y += content.heading(theme, measure, y, width, tr("Netzwerk")) + SPACING;
@@ -384,6 +405,7 @@ mod tests {
                 devices: vec![device("Kopfhörer", true, true, None), device("Lautsprecher", false, false, Some(DeviceBusy::Pairing))],
             }),
             night_light: true,
+            particles: None,
             addresses: vec![("eno1".into(), "192.168.1.23".into())],
             copied: Some("192.168.1.23".into()),
         };
@@ -394,6 +416,25 @@ mod tests {
         }
         assert!(has(&content, ControlTarget::Device(0)) && !has(&content, ControlTarget::Device(1)), "pairing disables the button");
         assert!(has(&content, ControlTarget::Address(0)) && has(&content, ControlTarget::Search));
+    }
+
+    #[test]
+    fn particles_are_chosen_in_one_row_only_with_a_wallpaper() {
+        let without = content(&ControlModel::default(), None, &theme(), &mut Mono, 360.0, Language::German);
+        assert!(!has(&without, ControlTarget::Particles(0)) && !texts(&without).contains(&"Wallpaper-Partikel".into()));
+        let model = ControlModel { particles: Some(2), ..ControlModel::default() };
+        let with = content(&model, None, &theme(), &mut Mono, 360.0, Language::English);
+        let texts = texts(&with);
+        for text in ["Wallpaper particles", "Off", "Dust", "Rain", "Snow"] {
+            assert!(texts.contains(&text.to_owned()), "{text} missing in {texts:?}");
+        }
+        let rects: Vec<Rect> = (0..4)
+            .map(|index| with.targets.iter().find(|(_, t)| *t == PanelTarget::Control(ControlTarget::Particles(index))).unwrap().0)
+            .collect();
+        assert!(rects.iter().all(|r| r.y == rects[0].y && r.y >= TILE_HEIGHT) && rects[3].right() <= 360.0 + 0.01, "{rects:?}");
+        // The rows below move down by the new section.
+        let settings = |c: &Content| c.targets.iter().find(|(_, t)| *t == PanelTarget::Control(ControlTarget::Settings)).unwrap().0.y;
+        assert!(settings(&with) > settings(&without));
     }
 
     #[test]
