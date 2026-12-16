@@ -45,6 +45,12 @@ let
       export SPLICE_BINARY="$dev/splice-compositor"
       ${lib.optionalString (cfg.package ? helperPath) ''export PATH="${cfg.package.helperPath}:$PATH"''}
       echo "using the compositor from $dev"
+      # A config of its own for the dev build: keys the packaged compositor does not know yet would make it
+      # fall back to the defaults, so they cannot go into the shared config.toml before a release.
+      if [ -f "$state/dev/config.toml" ]; then
+        export SPLICE_CONFIG="$state/dev/config.toml"
+        echo "using the config $SPLICE_CONFIG"
+      fi
     fi
   '';
 
