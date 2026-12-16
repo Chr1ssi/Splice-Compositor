@@ -41,6 +41,18 @@ wählen: Diese Sitzung startet den Build von dort (steht im Log: `using the comp
 `session.log` mit den `perf`-Zeilen. „splice“ bleibt unverändert das gepackte Release. `scripts/dev-install
 --remove` geht zurück zum gepackten Compositor.
 
+Kennt der Dev-Build neue Config-Schlüssel, gehören sie nicht in die gemeinsame `config.toml`: Das gepackte
+Release fiele beim nächsten Login in „splice“ auf die Standardwerte zurück (samt Tastenkürzeln). Liegt
+`~/.local/state/splice/dev/config.toml`, liest die Dev-Sitzung stattdessen diese Datei (steht im Log: `using the
+config …`), aber nur zusammen mit einem Dev-Build. Anlegen als bearbeitbare Kopie der normalen Config:
+
+```sh
+install -Dm644 ~/.config/splice/config.toml ~/.local/state/splice/dev/config.toml
+```
+
+`Super+Shift+r` lädt sie in der laufenden Dev-Sitzung neu. Löschen, wenn der Test vorbei ist: Sonst liest die
+nächste Dev-Sitzung weiter die alte Kopie statt der normalen Config.
+
 Grenzen: Das Portal (`splice-portal`) startet weiter über D-Bus aus dem System; Änderungen daran gelten erst
 nach einem `switch`. Frame-Zeiten aus dem `hwtest`-Build sind etwas schlechter als im Release (ohne LTO),
 für den Vergleich vor und nach einer Änderung reicht es; endgültige Zahlen kommen aus dem Release-Build.
