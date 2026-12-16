@@ -23,10 +23,12 @@ CHOICE = (CONTENT_X + 100, 606)
 SECOND_CALENDAR = (CONTENT_X + 100, 643)  # in the open list, over the create button
 CREATE = (CONTENT_X + 180, 645)
 # On a day without events (the first of the month, after paging back), the card of an event is only a line of text,
-# so the button is 33 higher than on a day with one (DejaVu Sans, as in the nested session).
-OPEN_APP = (CONTENT_X + 180, 676)
+# so the button is higher than on a day with one (in the shell's font, which the smoke shell brings).
+OPEN_APP = (CONTENT_X + 180, 692)
 
 today = datetime.date.today()
+# The events come after today, so that the first of today's month never has one (not even on the first).
+soon = today + datetime.timedelta(days=1)
 later = today + datetime.timedelta(days=3)
 work = tempfile.mkdtemp()
 stubs = f"{work}/bin"
@@ -35,7 +37,7 @@ record = f"{work}/record"
 open(record, "w").close()
 events = ('[{"title":"Zahnarzt","location":"Praxis","calendar":"Privat","startDate":"%s","endDate":"%s","startTime":"09:00",'
           '"endTime":"10:00","allDay":false,"color":"#ff8800"},{"title":"Urlaub","location":"","calendar":"Arbeit","startDate":"%s",'
-          '"endDate":"%s","startTime":"","endTime":"","allDay":true,"color":""}]') % (today, today, later, later)
+          '"endDate":"%s","startTime":"","endTime":"","allDay":true,"color":""}]') % (soon, soon, later, later)
 
 
 def stub(name, script):

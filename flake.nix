@@ -68,6 +68,9 @@
             inherit (self.devShells.${system}.default) LIBCLANG_PATH;
             # libXext: XShape for the overlay's X11 client (tests/x11_overlay.py).
             LD_LIBRARY_PATH = self.devShells.${system}.default.LD_LIBRARY_PATH + ":" + pkgs.lib.makeLibraryPath [ pkgs.libxext ];
+            # The shell's font (as the module installs it) and a fallback, as in nix/checks.nix: the tests click at
+            # places the font's line heights set, whether the host has the font installed or not.
+            FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.nerd-fonts.jetbrains-mono pkgs.dejavu_fonts ]; };
             packages = with pkgs; [
               # dbus and gi: the stand-ins for BlueZ and a media player (tests/fake_bluez.py, tests/fake_mpris.py)
               (python3.withPackages (ps: [ ps.dbus-python ps.pygobject3 ]))
