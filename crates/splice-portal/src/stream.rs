@@ -515,8 +515,20 @@ impl Shared {
                 self.blackened.insert(raw as usize);
             }
         }
+        self.pace();
         self.in_flight = Some((raw, None));
         self.finish_frame(stream, Ok(()));
+    }
+
+    /// A frame begins: set when the next one may. Only here, not for a try that found no free buffer: that one is
+    /// repeated with the next timer tick instead of costing the stream a frame.
+    fn pace(&mut self) {
+        let now = std::time::Instant::now();
+        self.next_capture = if now.duration_since(self.next_capture) > self.frame_interval {
+            now + self.frame_interval
+        } else {
+            self.next_capture + self.frame_interval
+        };
     }
 
     /// Start a capture into a free PipeWire buffer if the stream wants frames.
@@ -531,11 +543,6 @@ impl Shared {
         if now < self.next_capture {
             return;
         }
-        self.next_capture = if now.duration_since(self.next_capture) > self.frame_interval {
-            now + self.frame_interval
-        } else {
-            self.next_capture + self.frame_interval
-        };
         let Some(session) = self.session.clone() else {
             return self.black_frame(stream, size);
         };
@@ -553,6 +560,7 @@ impl Shared {
             unsafe { stream.queue_raw_buffer(raw) };
             return;
         };
+        self.pace();
         let _ = format;
         let frame = session.create_frame(&self.qh, ());
         frame.attach_buffer(&wl_buffer);
