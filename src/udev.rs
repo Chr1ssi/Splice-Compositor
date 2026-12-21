@@ -941,8 +941,11 @@ impl State {
         if !late {
             self.send_frames(&output);
         }
-        self.fulfill_screencopy(renderer, &output, &elements, had_damage);
-        self.fulfill_image_captures(renderer, &output, &elements, had_damage);
+        if had_damage {
+            self.note_damage(&output);
+        }
+        self.fulfill_screencopy(renderer, &output, &elements);
+        self.fulfill_image_captures(renderer, &output, &elements);
         self.fulfill_screenshots(renderer, &output, &elements);
         self.sample_color(renderer, &output, &elements);
         self.note_locked_frame(&output);

@@ -86,7 +86,7 @@ struct SessionInner {
     size: Size<i32, Physical>,
     has_frame: bool,
     stopped: bool,
-    /// The window's commit count at the last capture (outputs: `Some(0)` after the first).
+    /// The window's commit count, or the output's damage count, at the last capture.
     captured: Option<u64>,
 }
 
@@ -330,8 +330,20 @@ impl State {
         });
     }
 
+    /// `output` drew a frame with something new in it. Counted rather than passed along: the change may come while
+    /// no client waits for a frame (it still works on its last one), and its next request must see it.
+    pub fn note_damage(&mut self, output: &Output) {
+        if let Some(entry) = self.outputs.iter_mut().find(|e| &e.output == output) {
+            entry.damage += 1;
+        }
+    }
+
+    pub(crate) fn output_damage(&self, output: &Output) -> u64 {
+        self.outputs.iter().find(|e| &e.output == output).map_or(0, |e| e.damage)
+    }
+
     /// Answer the capture frames waiting on `output`, using the elements just drawn for outputs.
-    pub fn fulfill_image_captures(&mut self, renderer: &mut GlesRenderer, output: &Output, elements: &[OutputElement], had_damage: bool) {
+    pub fn fulfill_image_captures(&mut self, renderer: &mut GlesRenderer, output: &Output, elements: &[OutputElement]) {
         let before = self.image_capture.sessions.len();
         self.image_capture.sessions.retain(|(resource, _)| resource.is_alive());
         if self.image_capture.sessions.len() != before {
@@ -366,13 +378,11 @@ impl State {
                 frame.frame.failed(FailureReason::BufferConstraints);
                 continue;
             }
-            let (changed, mark) = match &frame.session.source {
-                Source::Output(_) => (had_damage || inner.captured.is_none() || frame.requested.elapsed() >= KEEPALIVE, 0),
-                Source::Toplevel(handle) => {
-                    let commits = self.managed_for_handle(handle).map_or(0, |m| m.commits);
-                    (inner.captured != Some(commits) || frame.requested.elapsed() >= KEEPALIVE, commits)
-                }
+            let mark = match &frame.session.source {
+                Source::Output(output) => self.output_damage(output),
+                Source::Toplevel(handle) => self.managed_for_handle(handle).map_or(0, |m| m.commits),
             };
+            let changed = inner.captured != Some(mark) || frame.requested.elapsed() >= KEEPALIVE;
             if !changed {
                 drop(inner);
                 waiting.push(frame);

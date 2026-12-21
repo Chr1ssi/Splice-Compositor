@@ -25,6 +25,9 @@ pub struct OutputEntry {
     pub powered: bool,
     /// Its `wl_output` global exists (see `State::announce_outputs`).
     announced: bool,
+    /// Counts the frames that changed the picture, for captures: one that comes after a change nobody was waiting
+    /// for still has to show it (see `State::note_damage`).
+    pub damage: u64,
     /// Windows kept out of captures as last drawn here (see `State::capture_view`).
     pub capture_blanks: Vec<crate::render::Blank>,
     /// Tiled windows lie beyond the left and the right edge: a strip there says so and keeps its width
@@ -96,6 +99,7 @@ impl State {
             id,
             powered: true,
             announced: false,
+            damage: 0,
             capture_blanks: Vec::new(),
             edges: (false, false),
             edge_markers: Default::default(),

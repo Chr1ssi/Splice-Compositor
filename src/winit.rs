@@ -78,8 +78,11 @@ pub fn init(event_loop: &mut EventLoop<State>, state: &mut State) -> Result<(), 
                 }
 
                 // Captures render offscreen, which must not happen while the window is being drawn.
-                state.fulfill_screencopy(backend.renderer(), &output, &elements, true);
-                state.fulfill_image_captures(backend.renderer(), &output, &elements, had_damage);
+                if had_damage {
+                    state.note_damage(&output);
+                }
+                state.fulfill_screencopy(backend.renderer(), &output, &elements);
+                state.fulfill_image_captures(backend.renderer(), &output, &elements);
                 state.fulfill_screenshots(backend.renderer(), &output, &elements);
                 state.sample_color(backend.renderer(), &output, &elements);
                 let outputs: Vec<_> = state.outputs.iter().map(|e| e.output.clone()).collect();
@@ -91,8 +94,10 @@ pub fn init(event_loop: &mut EventLoop<State>, state: &mut State) -> Result<(), 
                     {
                         let renderer = backend.renderer();
                         let elements = state.output_elements(renderer, other);
-                        state.fulfill_screencopy(renderer, other, &elements, true);
-                        state.fulfill_image_captures(renderer, other, &elements, true);
+                        // Never drawn otherwise, so nothing says whether they changed.
+                        state.note_damage(other);
+                        state.fulfill_screencopy(renderer, other, &elements);
+                        state.fulfill_image_captures(renderer, other, &elements);
                         state.fulfill_screenshots(renderer, other, &elements);
                         state.sample_color(renderer, other, &elements);
                     }

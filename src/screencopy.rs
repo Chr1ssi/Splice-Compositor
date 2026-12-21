@@ -3,7 +3,13 @@
 //! This is the protocol `xdg-desktop-portal-wlr` speaks, so OBS, Discord, browsers and `grim`
 //! capture monitors through it. GPU buffers (dmabuf) are rendered into directly, without a
 //! trip through the CPU; shared-memory buffers take one GPU read-back.
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use smithay::{
     backend::{
@@ -34,6 +40,11 @@ use smithay::{
 
 use crate::{State, render::OutputElement};
 
+/// The damage count of each output (by its id) when a client last copied it, for `copy_with_damage`. One per bound
+/// manager, so it goes with the client.
+#[derive(Clone, Default)]
+pub struct CopiedDamage(Arc<Mutex<HashMap<u32, u64>>>);
+
 /// What a client asked to capture; fixed when the frame object is created.
 pub struct FrameData {
     output: Output,
@@ -43,6 +54,7 @@ pub struct FrameData {
     /// The whole output was requested, so GPU buffers can be rendered into directly.
     full: bool,
     used: AtomicBool,
+    copied: CopiedDamage,
 }
 
 pub(crate) struct CaptureGeometry {
@@ -56,8 +68,9 @@ pub struct PendingCopy {
     region: Rectangle<i32, Physical>,
     overlay_cursor: bool,
     buffer: WlBuffer,
-    /// `copy_with_damage`: wait until something on the output changed.
+    /// `copy_with_damage`: wait until something on the output changed since the client's last copy.
     wait_for_damage: bool,
+    copied: CopiedDamage,
 }
 
 impl PendingCopy {
@@ -101,12 +114,14 @@ impl State {
     }
 
     /// Answer requests that came in since the last frame using the elements just drawn.
-    pub fn fulfill_screencopy(&mut self, renderer: &mut GlesRenderer, output: &Output, elements: &[OutputElement], had_damage: bool) {
+    pub fn fulfill_screencopy(&mut self, renderer: &mut GlesRenderer, output: &Output, elements: &[OutputElement]) {
         if self.pending_copies.is_empty() {
             return;
         }
+        let Some((id, damage)) = self.outputs.iter().find(|e| &e.output == output).map(|e| (e.id, e.damage)) else { return };
+        let changed = |p: &PendingCopy| p.copied.0.lock().is_ok_and(|copied| copied.get(&id) != Some(&damage));
         let (ready, waiting): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.pending_copies).into_iter().partition(|p| &p.output == output && (!p.wait_for_damage || had_damage));
+            std::mem::take(&mut self.pending_copies).into_iter().partition(|p| &p.output == output && (!p.wait_for_damage || changed(p)));
         self.pending_copies = waiting;
         let clear = self.clear_color();
         for pending in ready {
@@ -116,7 +131,12 @@ impl State {
             let timestamp: std::time::Duration = Clock::<Monotonic>::new().now().into();
             match self.capture(renderer, elements, clear, &pending) {
                 // Answered once the GPU is done, like the frames of `ext-image-copy-capture`.
-                Ok(readback) => self.screencopy_in_flight(pending, readback, timestamp),
+                Ok(readback) => {
+                    if let Ok(mut copied) = pending.copied.0.lock() {
+                        copied.insert(id, damage);
+                    }
+                    self.screencopy_in_flight(pending, readback, timestamp);
+                }
                 Err(error) => pending.failed(&error),
             }
         }
@@ -175,6 +195,7 @@ impl State {
             overlay_cursor: data.overlay_cursor,
             buffer,
             wait_for_damage,
+            copied: data.copied.clone(),
         });
         self.queue_redraw_output(&data.output);
     }
@@ -200,17 +221,17 @@ impl GlobalDispatch<ZwlrScreencopyManagerV1, (), State> for State {
         _data: &(),
         data_init: &mut DataInit<'_, State>,
     ) {
-        data_init.init(resource, ());
+        data_init.init(resource, CopiedDamage::default());
     }
 }
 
-impl Dispatch<ZwlrScreencopyManagerV1, (), State> for State {
+impl Dispatch<ZwlrScreencopyManagerV1, CopiedDamage, State> for State {
     fn request(
         state: &mut State,
         _client: &Client,
         _manager: &ZwlrScreencopyManagerV1,
         request: zwlr_screencopy_manager_v1::Request,
-        _data: &(),
+        copied: &CopiedDamage,
         _handle: &DisplayHandle,
         data_init: &mut DataInit<'_, State>,
     ) {
@@ -223,7 +244,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, (), State> for State {
             }
             _ => return,
         };
-        capture_output(state, data_init, frame, overlay_cursor, &output, region);
+        capture_output(state, data_init, frame, overlay_cursor, &output, region, copied);
     }
 }
 
@@ -234,6 +255,7 @@ fn capture_output(
     overlay_cursor: bool,
     output: &WlOutput,
     region: Option<(i32, i32, i32, i32)>,
+    copied: &CopiedDamage,
 ) {
     let Some(output) = Output::from_resource(output) else {
         let frame = data_init.init(frame, dead_frame());
@@ -265,7 +287,8 @@ fn capture_output(
             }
         }
     };
-    let resource = data_init.init(frame, FrameData { output, overlay_cursor, region, full, used: AtomicBool::new(false) });
+    let resource =
+        data_init.init(frame, FrameData { output, overlay_cursor, region, full, used: AtomicBool::new(false), copied: copied.clone() });
     let (w, h) = (region.size.w as u32, region.size.h as u32);
     resource.buffer(wl_shm::Format::Argb8888, w, h, w * 4);
     // Version 3 announces all buffer types first and then says it is done; older clients
@@ -296,6 +319,7 @@ fn dead_frame() -> FrameData {
         region: Rectangle::default(),
         full: false,
         used: AtomicBool::new(true),
+        copied: CopiedDamage::default(),
     }
 }
 
