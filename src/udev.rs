@@ -642,6 +642,11 @@ impl State {
     fn udev_scan(&mut self, dev_id: u64) {
         let events: Vec<_> = {
             let Some(gpu) = self.udev.as_mut().and_then(|u| u.gpu.as_mut()).filter(|g| g.dev_id == dev_id) else { return };
+            // Away on another VT no output can be set up, but the scanner would remember its monitor as connected and
+            // never report it again. `udev_resume` scans once the GPU is ours.
+            if !gpu.drm.is_active() {
+                return;
+            }
             match gpu.scanner.scan_connectors(&gpu.drm) {
                 Ok(result) => result.into_iter().collect(),
                 Err(error) => {
