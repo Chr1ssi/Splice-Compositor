@@ -94,7 +94,7 @@ impl SessionLockHandler for State {
             return self.refresh();
         }
         self.session_lock.holder = Some(confirmation.ext_session_lock().clone());
-        self.session_lock.unconfirmed = self.outputs.iter().map(|e| e.output.name()).collect();
+        self.session_lock.unconfirmed = self.lit_outputs();
         if self.session_lock.unconfirmed.is_empty() {
             confirmation.lock();
             self.session_lock.state = LockState::Locked;
@@ -159,7 +159,13 @@ impl State {
             .map(|(surface, origin)| (surface, (origin + geo.loc).to_f64()))
     }
 
-    /// An output showed a frame: once all did while locking, the lock counts.
+    /// The outputs that show something: a display that is off has nothing to hide and draws no frame that would
+    /// confirm the lock.
+    fn lit_outputs(&self) -> HashSet<String> {
+        self.outputs.iter().filter(|e| e.powered).map(|e| e.output.name()).collect()
+    }
+
+    /// An output showed a frame (or shows nothing any more: switched off, unplugged): once all did while locking, the lock counts.
     pub fn note_locked_frame(&mut self, output: &Output) {
         if !matches!(self.session_lock.state, LockState::Locking(_) | LockState::OwnLocking) {
             return;
@@ -196,13 +202,14 @@ impl State {
         if self.session_lock.is_own() {
             return;
         }
+        let lit = self.lit_outputs();
         let lock = &mut self.session_lock;
         lock.holder = None;
         // A gone locker's surfaces show no more; the lock screen is drawn instead.
         lock.surfaces.clear();
         // A confirmed lock (its locker gone) stays confirmed: the screen showed nothing behind it already.
         let confirmed = lock.is_locked();
-        lock.unconfirmed = if confirmed { HashSet::new() } else { self.outputs.iter().map(|e| e.output.name()).collect() };
+        lock.unconfirmed = if confirmed { HashSet::new() } else { lit };
         lock.state = if lock.unconfirmed.is_empty() { LockState::OwnLocked } else { LockState::OwnLocking };
         self.release_input_for_lock();
         // The client's cursor would stay in front of the lock screen, and it could draw into it. (`refresh` below
@@ -296,6 +303,9 @@ impl State {
         entry.powered = on;
         tracing::info!("{}: display {}", output.name(), if on { "on" } else { "off" });
         self.udev_set_power(output, on);
+        if !on {
+            self.note_locked_frame(output);
+        }
         let mode = if on { zwlr_output_power_v1::Mode::On } else { zwlr_output_power_v1::Mode::Off };
         self.output_power_objects.retain(|(o, resource)| {
             if o == output && resource.is_alive() {

@@ -156,6 +156,7 @@ impl State {
         if let Some(global) = self.outputs.remove(index).global {
             self.withdraw_output_global(global);
         }
+        self.note_locked_frame(output);
         self.desktop.desk.remove_monitor(index);
         for (id, old) in before {
             let new = self.desktop.desk.locate(&id).map(|(m, _)| m);

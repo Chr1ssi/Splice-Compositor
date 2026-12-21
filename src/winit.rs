@@ -103,6 +103,7 @@ pub fn init(event_loop: &mut EventLoop<State>, state: &mut State) -> Result<(), 
                 state.fulfill_screenshots(backend.renderer(), &output, &elements);
                 state.sample_color(backend.renderer(), &output, &elements);
                 let outputs: Vec<_> = state.outputs.iter().map(|e| e.output.clone()).collect();
+                let lit: Vec<_> = state.outputs.iter().filter(|e| e.powered).map(|e| e.output.clone()).collect();
                 // Virtual outputs have no window of their own, but can still be captured.
                 for other in outputs.iter().filter(|o| *o != &output) {
                     if state.pending_copies.iter().any(|p| p.output() == other)
@@ -126,8 +127,9 @@ pub fn init(event_loop: &mut EventLoop<State>, state: &mut State) -> Result<(), 
                         state.send_frames_unpresented(other);
                     }
                 }
-                for output in &outputs {
-                    // Outputs without a picture have nothing to hide: count them as showing the lock.
+                for output in &lit {
+                    // Outputs without a picture have nothing to hide: count them as showing the lock. One that is
+                    // off draws no frame on hardware either.
                     state.note_locked_frame(output);
                 }
                 backend.window().request_redraw();
