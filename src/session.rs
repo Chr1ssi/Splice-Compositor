@@ -94,10 +94,6 @@ impl SessionLockHandler for State {
             return self.refresh();
         }
         self.session_lock.holder = Some(confirmation.ext_session_lock().clone());
-        self.end_drag();
-        // Pickers would keep the keyboard from the lock screen.
-        self.selecting = None;
-        self.picking = None;
         self.session_lock.unconfirmed = self.outputs.iter().map(|e| e.output.name()).collect();
         if self.session_lock.unconfirmed.is_empty() {
             confirmation.lock();
@@ -105,6 +101,7 @@ impl SessionLockHandler for State {
         } else {
             self.session_lock.state = LockState::Locking(confirmation);
         }
+        self.release_input_for_lock();
         tracing::info!("session locking");
         self.refresh();
     }
@@ -179,6 +176,21 @@ impl State {
         self.ipc_dirty = true;
     }
 
+    /// The session was just locked, by whomever: nothing that held the pointer or the keyboard may keep it.
+    fn release_input_for_lock(&mut self) {
+        self.end_drag();
+        // Pickers and the overview would take the keyboard from the lock screen.
+        self.selecting = None;
+        self.picking = None;
+        self.close_overview();
+        // A button held on a client (or the shell) when locking must not keep sending it the pointer.
+        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+        let time = smithay::backend::input::InputTime::now();
+        if let Some(pointer) = self.seat.get_pointer() {
+            pointer.unset_grab(self, serial, time);
+        }
+    }
+
     /// Lock the session with the built-in lock screen. It also takes over a session whose locker is gone.
     pub(crate) fn own_lock(&mut self) {
         if self.session_lock.is_own() {
@@ -192,17 +204,7 @@ impl State {
         let confirmed = lock.is_locked();
         lock.unconfirmed = if confirmed { HashSet::new() } else { self.outputs.iter().map(|e| e.output.name()).collect() };
         lock.state = if lock.unconfirmed.is_empty() { LockState::OwnLocked } else { LockState::OwnLocking };
-        self.end_drag();
-        // Pickers and the overview would take the keyboard from the lock screen.
-        self.selecting = None;
-        self.picking = None;
-        self.close_overview();
-        // A button held on a client (or the shell) when locking must not keep sending it the pointer.
-        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-        let time = smithay::backend::input::InputTime::now();
-        if let Some(pointer) = self.seat.get_pointer() {
-            pointer.unset_grab(self, serial, time);
-        }
+        self.release_input_for_lock();
         // The client's cursor would stay in front of the lock screen, and it could draw into it. (`refresh` below
         // takes the pointer focus from the client.)
         self.cursor_status = smithay::input::pointer::CursorImageStatus::default_named();
