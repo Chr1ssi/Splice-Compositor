@@ -56,6 +56,18 @@ subprocess.run(["wlopm", "--on", "winit"], env=env, check=True)
 assert wait(lambda: "winit on" in subprocess.check_output(["wlopm"], env=env).decode())
 print("output power OK")
 
+# --- a lock is confirmed without the monitors that are off: they draw no frame that could confirm it ---
+dark = Compositor(windows=1, extra_env={"SPLICE_VIRTUAL_OUTPUTS": "1"})
+dark_bar = Bar(dark.sock)
+dark_bar.until(lambda s: len(s) == 2)
+subprocess.run(["wlopm", "--off", "virtual-1"], env=dark.env(), check=True)
+locker = subprocess.Popen(["./target/debug/splice-test-client", "lock", "2", "hold"], env=dark.env(), stdout=subprocess.PIPE, text=True)
+dark_bar.until(lambda s: dark_bar.locked, 5)
+assert locker.stdout.readline().strip() == "locked", "the lock was not confirmed with a monitor off"
+locker.wait(10)
+assert dark.stop()
+print("lock with a monitor off OK")
+
 # --- session lock (ext-session-lock, the built-in lock screen) ---
 screenshot(f"{comp.dir}/before.png")
 before = pixel(f"{comp.dir}/before.png", 300, 400)
