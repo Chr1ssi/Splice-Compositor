@@ -912,7 +912,7 @@ impl State {
                 false
             }
         };
-        let animating = self.animations_active();
+        let animating = self.animations_active(&output);
         let took = started.elapsed();
         if queued {
             surface.times.record(took);
@@ -959,7 +959,9 @@ impl State {
             let interval = surface.interval();
             let delay = surface.last_vblank.map_or(interval, |last| late_delay(now(), last, interval, Duration::ZERO, Duration::ZERO));
             let dev_id = *dev_id;
-            surface.redraw = Redraw::WaitingForEstimatedVBlank { again: false };
+            // An animation goes on: near its end two frames in a row round to the same pixels, and stopping at the
+            // second would leave a window short of its place.
+            surface.redraw = Redraw::WaitingForEstimatedVBlank { again: animating };
             let _ = handle.insert_source(Timer::from_duration(delay), move |_, _, state| {
                 state.on_estimated_vblank(dev_id, crtc);
                 TimeoutAction::Drop

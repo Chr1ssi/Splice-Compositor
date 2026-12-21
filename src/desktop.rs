@@ -992,11 +992,13 @@ impl State {
         elements
     }
 
-    /// Some window is still animating: keep redrawing.
-    pub fn animations_active(&self) -> bool {
+    /// Something on `output` is still animating: keep redrawing it. Only it: a redraw for nothing would hold back
+    /// a game on another monitor.
+    pub fn animations_active(&self, output: &Output) -> bool {
         let ms = self.config.effects.animation_ms;
+        let monitor = self.outputs.iter().position(|e| &e.output == output);
         ms > 0
-            && (self.desktop.windows.iter().any(|m| m.animating(ms))
+            && (self.desktop.windows.iter().any(|m| m.animating(ms) && monitor.is_some() && self.monitor_of_window(m) == monitor)
                 || self.overview.as_ref().is_some_and(|o| o.animating(ms))
                 || self.wallpaper_fading())
     }
