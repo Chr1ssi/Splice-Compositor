@@ -3,7 +3,7 @@
 Run from the repository root with $DISPLAY set: PYTHONPATH=tests python3 tests/globals_smoke.py
 Speaks just enough of the wire protocol to read the registry, so it needs no client library.
 """
-import os, re, socket, struct
+import os, re, socket, struct, time
 from smoke_support import Compositor, wait
 
 # Advertised with every backend.
@@ -95,4 +95,15 @@ names = output_names(os.path.join(os.environ["XDG_RUNTIME_DIR"], display))
 print(names)
 assert names == ["virtual-2", "winit", "virtual-1"], names
 assert comp.stop()
+
+# An unplugged monitor's global goes: clients would see it for ever, and twice once it is back.
+comp = Compositor(extra_env={"SPLICE_VIRTUAL_OUTPUTS": "1", "SPLICE_VIRTUAL_UNPLUG": "5"})
+path = os.path.join(os.environ["XDG_RUNTIME_DIR"], comp.display)
+assert output_names(path) == ["winit", "virtual-1"], output_names(path)
+assert wait(lambda: output_names(path) == ["winit"], 10), output_names(path)
+# Also once the global is freed for good, some seconds later.
+time.sleep(6)
+assert output_names(path) == ["winit"] and comp.process.poll() is None
+assert comp.stop()
+print("unplugged output OK")
 print("OK")

@@ -18,8 +18,9 @@
 //! compositor gives it another size) or `splice-test-client foreign <seconds> [late]` (a window that exports
 //! itself with `xdg-foreign` and a second one, its dialog, that imports it as its parent before its first
 //! commit, or with `late` after it was placed; prints the dialog's `size <w> <h>` like `named`) or
-//! `splice-test-client lock <seconds>` (no window: asks to lock the session, prints `locked` or `finished`,
-//! then asks to unlock it either way and prints `unlock sent`). Every mode exits
+//! `splice-test-client lock <seconds> [hold]` (no window: asks to lock the session, prints `locked` or `finished`,
+//! then asks to unlock it either way and prints `unlock sent`; with `hold` it keeps the lock for the seconds
+//! first). Every mode exits
 //! when the compositor asks a window to close.
 use std::{
     os::fd::AsFd,
@@ -834,6 +835,9 @@ fn main() {
             std::thread::sleep(Duration::from_millis(50));
         }
         println!("{}", app.lock_answer.unwrap_or("no answer"));
+        if std::env::args().nth(3).is_some_and(|a| a == "hold") {
+            std::thread::sleep(Duration::from_secs(seconds));
+        }
         // A locker that was refused tries to end the lock anyway.
         lock.unlock_and_destroy();
         let _ = queue.roundtrip(&mut app);

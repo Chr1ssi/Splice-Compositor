@@ -204,7 +204,30 @@ def zoom(comp):
     assert wait(lambda: file_pixel(screenshot(comp, "closed.png"), 5, 5) == BACKGROUND), "the overview did not close"
 
 
+def external_locker(comp):
+    """A locker of its own (swaylock) closes the overview, which would else keep the keys and switch workspaces."""
+    bar = Bar(comp.sock)
+    bar.until(lambda s: s[0]["workspaces"].get(1))
+    assert bar.send("new-workspace 1") == "v1 ok"
+    bar.until(lambda s: s[0]["active"] == 2)
+    comp.key("alt+Tab")
+    time.sleep(0.5)
+    locker = subprocess.Popen(["./target/debug/splice-test-client", "lock", "6", "hold"], env=comp.env())
+    bar.until(lambda s: bar.locked)
+    comp.key("1")
+    time.sleep(0.5)
+    bar.poll()
+    assert bar.locked and bar.state[0]["active"] == 2, "a key reached the overview behind the lock"
+    locker.wait(15)
+    bar.until(lambda s: not bar.locked)
+    comp.key("1")
+    time.sleep(0.5)
+    bar.poll()
+    assert bar.state[0]["active"] == 2, "the overview was still open after the lock"
+
+
 run("basics", basics, windows=2)
+run("external locker", external_locker, windows=1)
 run("urgent", urgent, extra_args="./target/debug/splice-test-client urgent 40 & sleep 1; ")
 run("every monitor", every_monitor, extra_env={"SPLICE_VIRTUAL_OUTPUTS": "1"})
 run("zoom", zoom, windows=1, config="[effects]\nanimation_ms = 1000\n")

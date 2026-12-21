@@ -80,5 +80,23 @@ for process in red:
     process.kill()
     process.wait()
 print("stream frames follow changes")
+
+# A change that comes while the client asks for nothing (it still works on its last frame) is in its next frame at
+# once, not only when the keepalive for still pictures (400 ms) is due.
+stream = subprocess.Popen([CLIENT, "output", "frames", "4"], env=comp.env(), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True)
+next_frame()
+took = []
+for color in ("00ff00", "0000ff", "ff00ff"):
+    before = capture(comp, "output")[4]
+    square = solid(color)
+    assert wait(lambda: capture(comp, "output")[4] != before), "the square does not show"
+    started = time.monotonic()
+    next_frame(lambda: None)
+    took.append(time.monotonic() - started)
+    square.kill()
+    square.wait()
+print("missed changes shown after", [round(1000 * t) for t in took], "ms")
+assert min(took) < 0.3, "a stream shows a change it did not wait for only with the keepalive"
 assert comp.stop()
 print("OK")

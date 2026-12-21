@@ -30,6 +30,8 @@ looped = Compositor(extra_args="python3 tests/x11_self_transient.py & ")
 assert wait(lambda: 'app_id=Some("SelfTransient")' in log(looped), 15), "the window was not managed"
 time.sleep(0.5)
 assert looped.process.poll() is None, "the compositor died"
+# It asks for 300x200 once it is mapped: that is its content, the border comes on top.
+assert wait(lambda: "resized to 300x200" in log(looped), 10), [line for line in log(looped).splitlines() if "resized" in line]
 assert looped.stop()
 print("window transient for itself OK")
 
