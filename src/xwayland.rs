@@ -289,10 +289,12 @@ impl XwmHandler for State {
             // A managed window keeps the place the layout gave it; floating ones may change size.
             Some((id, floating)) => {
                 if floating && (w.is_some() || h.is_some()) {
+                    let border = self.desktop.appearance.border_width;
                     if let (Some(area), Some(m)) = (self.desktop.monitor_area_of(id), self.desktop.get_mut(id)) {
                         let mut rect = m.floating_rect.unwrap_or(splice_layout::Rect::centered(area.width, area.height));
-                        rect.width = w.map_or(rect.width, |w| w as i32);
-                        rect.height = h.map_or(rect.height, |h| h as i32);
+                        // The rect is the frame, the client asks for its content.
+                        rect.width = w.map_or(rect.width, |w| w as i32 + 2 * border);
+                        rect.height = h.map_or(rect.height, |h| h as i32 + 2 * border);
                         m.floating_rect = Some(rect);
                     }
                     self.refresh();
