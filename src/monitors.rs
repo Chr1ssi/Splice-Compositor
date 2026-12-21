@@ -7,6 +7,10 @@ use smithay::{
     },
     desktop::{Window, layer_map_for_output, space::SpaceElement},
     output::Output,
+    reexports::{
+        calloop::timer::{TimeoutAction, Timer},
+        wayland_server::backend::GlobalId,
+    },
     utils::{Logical, Physical, Point, Rectangle},
 };
 use splice_layout::{Direction, GAMING, Rect};
@@ -16,6 +20,9 @@ use crate::{State, desktop::WindowId, render::OutputElement};
 /// Width of the strip at a monitor's edge that says windows are scrolled out beyond it (logical pixels).
 const EDGE_MARKER: i32 = 5;
 
+/// How long an unplugged output's global can still be bound.
+const GLOBAL_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// An output known to the compositor; its index equals its monitor's index in the `Desk`.
 pub struct OutputEntry {
     pub output: Output,
@@ -23,8 +30,8 @@ pub struct OutputEntry {
     pub id: u32,
     /// The display is on (`false` while switched off for idle).
     pub powered: bool,
-    /// Its `wl_output` global exists (see `State::announce_outputs`).
-    announced: bool,
+    /// Its `wl_output` global, once it exists (see `State::announce_outputs`).
+    global: Option<GlobalId>,
     /// Counts the frames that changed the picture, for captures: one that comes after a change nobody was waiting
     /// for still has to show it (see `State::note_damage`).
     pub damage: u64,
@@ -98,7 +105,7 @@ impl State {
             output,
             id,
             powered: true,
-            announced: false,
+            global: None,
             damage: 0,
             capture_blanks: Vec::new(),
             edges: (false, false),
@@ -118,10 +125,23 @@ impl State {
     /// away from running clients.
     pub fn announce_outputs(&mut self) {
         for monitor in self.desktop.desk.announce_order() {
-            if let Some(entry) = self.outputs.get_mut(monitor).filter(|entry| !entry.announced) {
-                entry.output.create_global::<State>(&self.display_handle);
-                entry.announced = true;
+            if let Some(entry) = self.outputs.get_mut(monitor).filter(|entry| entry.global.is_none()) {
+                entry.global = Some(entry.output.create_global::<State>(&self.display_handle));
             }
+        }
+    }
+
+    /// Take the `wl_output` global of an unplugged output away: clients would go on seeing the monitor, and see it
+    /// twice once it is back. It is only withdrawn at first; a client that binds it before it heard would
+    /// otherwise be disconnected for a protocol error.
+    fn withdraw_output_global(&mut self, global: GlobalId) {
+        self.display_handle.disable_global::<State>(global.clone());
+        let freed = self.loop_handle.insert_source(Timer::from_duration(GLOBAL_GRACE), move |_, _, state| {
+            state.display_handle.remove_global::<State>(global.clone());
+            TimeoutAction::Drop
+        });
+        if let Err(error) = freed {
+            tracing::warn!("cannot free the global of an unplugged output: {error}");
         }
     }
 
@@ -133,7 +153,9 @@ impl State {
         // Floating rects belong to a monitor's work area; recenter windows that change monitor.
         let before: Vec<_> = self.desktop.windows.iter().map(|m| (m.id, self.desktop.desk.locate(&m.id))).collect();
         self.space.unmap_output(output);
-        self.outputs.remove(index);
+        if let Some(global) = self.outputs.remove(index).global {
+            self.withdraw_output_global(global);
+        }
         self.desktop.desk.remove_monitor(index);
         for (id, old) in before {
             let new = self.desktop.desk.locate(&id).map(|(m, _)| m);

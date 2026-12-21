@@ -1,11 +1,16 @@
 //! Nested backend for development: renders into a window of the host compositor or X server.
+use std::time::Duration;
+
 use smithay::{
     backend::{
         renderer::{damage::OutputDamageTracker, gles::GlesRenderer},
         winit::{self, WinitEvent},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
-    reexports::calloop::EventLoop,
+    reexports::calloop::{
+        EventLoop,
+        timer::{TimeoutAction, Timer},
+    },
     utils::{Rectangle, Transform},
 };
 
@@ -46,6 +51,18 @@ pub fn init(event_loop: &mut EventLoop<State>, state: &mut State) -> Result<(), 
         state.add_output(extra, None);
     }
     state.announce_outputs();
+    // SPLICE_VIRTUAL_UNPLUG=<seconds>: the last virtual output is unplugged after that time.
+    if let Some(seconds) = std::env::var("SPLICE_VIRTUAL_UNPLUG").ok().and_then(|v| v.parse().ok()).filter(|_| virtual_count > 0) {
+        event_loop
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_secs(seconds)), |_, _, state| {
+                if let Some(output) = state.outputs.last().map(|e| e.output.clone()) {
+                    state.remove_output(&output);
+                }
+                TimeoutAction::Drop
+            })
+            .map_err(|e| e.error)?;
+    }
 
     let mut damage_tracker = OutputDamageTracker::from_output(&output);
 
