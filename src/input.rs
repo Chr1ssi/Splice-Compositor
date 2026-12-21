@@ -340,6 +340,17 @@ impl State {
     }
 
     fn pointer_button(&mut self, button: u32, state: ButtonState, time: InputTime) {
+        let pointer = self.seat.get_pointer().unwrap();
+        // The release goes where the press went, whatever holds the pointer by now (a drag, a picker, the lock
+        // screen). A client that never hears of it keeps the pointer for good: its grab lasts until every button
+        // it got is up again.
+        if state == ButtonState::Released
+            && let Some(index) = self.client_buttons.iter().position(|b| *b == button)
+        {
+            self.client_buttons.swap_remove(index);
+            pointer.button(self, &ButtonEvent { button, state, serial: SERIAL_COUNTER.next_serial(), time });
+            return pointer.frame(self);
+        }
         // No client gets a click behind the built-in lock screen; its card does.
         if self.session_lock.is_own() {
             let hit = self.shell_at_pointer();
@@ -354,7 +365,6 @@ impl State {
         if self.picking.is_some() {
             return self.picker_button(button, state);
         }
-        let pointer = self.seat.get_pointer().unwrap();
         // The shell's clicks: from a press on it until that button's release, unless a client holds the pointer.
         if self.shell_holds_pointer() || (state == ButtonState::Pressed && !pointer.is_grabbed() && self.shell_at_pointer().is_some()) {
             let hit = self.shell_at_pointer();
@@ -364,43 +374,49 @@ impl State {
             }
             return;
         }
-        let serial = SERIAL_COUNTER.next_serial();
-        if state == ButtonState::Released && self.desktop.drag.is_some() {
-            self.end_drag();
+        // A drag takes every button until the one that holds it is up.
+        if let Some(held) = self.desktop.drag.as_ref().map(|drag| drag.button) {
+            if state == ButtonState::Released && button == held {
+                self.end_drag();
+            }
             return;
         }
-        if state == ButtonState::Pressed {
-            let locked = self.session_lock.is_active();
-            let mods = modifiers(&self.seat.get_keyboard().unwrap().modifier_state());
-            if !locked && mods == self.pointer_modifiers && (button == BTN_LEFT || button == BTN_RIGHT) {
-                let kind = if button == BTN_LEFT {
-                    DragKind::Move
-                } else {
-                    DragKind::Resize(Edges { right: true, bottom: true, ..Default::default() })
-                };
-                self.begin_drag(kind);
-                if self.desktop.drag.is_some() {
-                    return;
-                }
-            }
-            if !locked {
-                let clicked = self.pointer_focus().map(|(surface, _)| surface);
-                self.note_click(clicked.as_ref());
-                self.panel_pressed_elsewhere();
-            }
-            let under = self.window_at(self.pointer_location).map(|(w, _)| w);
-            if let Some(window) = under.filter(|_| self.layer_focus.is_none() && !locked) {
-                self.space.raise_element(&window, true);
-                // Overlays stay in front of the window the click raised.
-                let overlays: Vec<_> = self.desktop.windows.iter().filter(|m| m.overlay).map(|m| m.window.clone()).collect();
-                for overlay in &overlays {
-                    self.space.raise_element(overlay, false);
-                }
-                if let Some(id) = self.desktop.windows.iter().find(|m| m.window == window).map(|m| m.id) {
-                    self.focus_window(id);
-                }
+        // Its press was the compositor's (another button during a drag, a click that closed the overview).
+        if state == ButtonState::Released {
+            return;
+        }
+        let serial = SERIAL_COUNTER.next_serial();
+        let locked = self.session_lock.is_active();
+        let mods = modifiers(&self.seat.get_keyboard().unwrap().modifier_state());
+        if !locked && mods == self.pointer_modifiers && (button == BTN_LEFT || button == BTN_RIGHT) {
+            let kind = if button == BTN_LEFT {
+                DragKind::Move
+            } else {
+                DragKind::Resize(Edges { right: true, bottom: true, ..Default::default() })
+            };
+            self.begin_drag(kind, button);
+            if self.desktop.drag.is_some() {
+                return;
             }
         }
+        if !locked {
+            let clicked = self.pointer_focus().map(|(surface, _)| surface);
+            self.note_click(clicked.as_ref());
+            self.panel_pressed_elsewhere();
+        }
+        let under = self.window_at(self.pointer_location).map(|(w, _)| w);
+        if let Some(window) = under.filter(|_| self.layer_focus.is_none() && !locked) {
+            self.space.raise_element(&window, true);
+            // Overlays stay in front of the window the click raised.
+            let overlays: Vec<_> = self.desktop.windows.iter().filter(|m| m.overlay).map(|m| m.window.clone()).collect();
+            for overlay in &overlays {
+                self.space.raise_element(overlay, false);
+            }
+            if let Some(id) = self.desktop.windows.iter().find(|m| m.window == window).map(|m| m.id) {
+                self.focus_window(id);
+            }
+        }
+        self.client_buttons.push(button);
         pointer.button(self, &ButtonEvent { button, state, serial, time });
         pointer.frame(self);
     }

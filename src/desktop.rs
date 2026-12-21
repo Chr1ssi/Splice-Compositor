@@ -156,6 +156,8 @@ impl Managed {
 /// An interactive pointer drag started with modifier + button.
 pub struct Drag {
     pub id: WindowId,
+    /// The button that holds it; no other one ends it.
+    pub button: u32,
     pub kind: DragKind,
     pub start: Point<f64, Logical>,
     pub start_rect: Rect,
@@ -1126,7 +1128,7 @@ impl State {
         self.refresh();
     }
 
-    pub fn begin_drag(&mut self, kind: DragKind) {
+    pub fn begin_drag(&mut self, kind: DragKind, button: u32) {
         let under = self.window_at(self.pointer_location).map(|(w, _)| w);
         let Some(m) = self.desktop.windows.iter().find(|m| under.as_ref() == Some(&m.window)) else {
             return;
@@ -1141,7 +1143,7 @@ impl State {
         // Floating rects are relative to the monitor's work area.
         let relative = Rect { x: frame.x - area.x, y: frame.y - area.y, ..frame };
         let start_rect = m.floating_rect.unwrap_or(relative);
-        self.desktop.drag = Some(Drag { id, kind, start: self.pointer_location, start_rect, start_width: frame.width });
+        self.desktop.drag = Some(Drag { id, button, kind, start: self.pointer_location, start_rect, start_width: frame.width });
         self.focus_window(id);
     }
 

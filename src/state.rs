@@ -158,6 +158,8 @@ pub struct State {
     pub pointer_modifiers: Modifiers,
     /// Keys whose press the compositor kept for itself; their release is not the client's either.
     pub suppressed_keys: Vec<smithay::input::keyboard::Keycode>,
+    /// Buttons whose press went to a client; only their releases do too.
+    pub client_buttons: Vec<u32>,
     /// While nested, Super belongs to the host, so bindings use Alt instead.
     pub remap_super: bool,
     /// The built-in shell (bar, power menu, notices) when `builtin_shell` is on.
@@ -367,6 +369,7 @@ impl State {
             cast_unsent: Vec::new(),
             pointer_modifiers: Modifiers::default(),
             suppressed_keys: Vec::new(),
+            client_buttons: Vec::new(),
             remap_super,
             shell: crate::shell::Shell::new(&config),
             config,
