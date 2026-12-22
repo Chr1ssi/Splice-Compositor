@@ -65,6 +65,11 @@ pub fn init(event_loop: &mut EventLoop<State>, state: &mut State) -> Result<(), 
     }
 
     let mut damage_tracker = OutputDamageTracker::from_output(&output);
+    // Says for captures whether the picture changed. The window's own damage does not: a capture renders
+    // offscreen, after which the window's buffer age is unknown and the next frame counts as damaged in full. A
+    // stream of a still picture would keep itself going that way.
+    let mut change_tracker = OutputDamageTracker::from_output(&output);
+    let mut last_clear = None;
 
     event_loop
         .handle()
@@ -85,8 +90,10 @@ pub fn init(event_loop: &mut EventLoop<State>, state: &mut State) -> Result<(), 
                     elements = state.output_elements(renderer, &output);
                     let clear = state.clear_color();
                     let result = damage_tracker.render_output(renderer, &mut framebuffer, age, &elements, clear).expect("render");
-                    had_damage = result.damage.is_some_and(|d| !d.is_empty());
                     state.update_primary_outputs(&output, &result.states);
+                    // Age 1: compared with the frame before.
+                    let changed = change_tracker.damage_output(1, &elements).is_ok_and(|(damage, _)| damage.is_some());
+                    had_damage = last_clear.replace(clear) != Some(clear) || changed;
                 }
                 // Under Xvfb, presenting fails now and then (EGL cannot recreate the window surface while the
                 // old one exists); the old surface stays usable, so the next frame presents again.
