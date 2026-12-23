@@ -5,7 +5,7 @@ use smithay::{
             AsRenderElements, Element, Id, Kind, render_elements,
             solid::SolidColorRenderElement,
             surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
-            utils::CropRenderElement,
+            utils::{CropRenderElement, RescaleRenderElement},
         },
         gles::{GlesRenderer, element::PixelShaderElement},
         utils::CommitCounter,
@@ -22,6 +22,35 @@ use smithay::wayland::{
 };
 
 use crate::{State, cursor::CursorElement, desktop::Managed};
+
+/// A managed window's surface cut off at `clip`. With `shape` its corners are rounded: the shader, the window
+/// geometry as it is drawn (output pixels), the corners' size in output pixels and their cut.
+fn window_element<E: Element>(
+    element: E,
+    shape: Option<(&crate::effects::Shaders, Rectangle<f64, Physical>, f64, crate::effects::Corners)>,
+    clip: Rectangle<i32, Physical>,
+    scale: f64,
+) -> Option<OutputElement>
+where
+    OutputElement: From<CropRenderElement<E>> + From<crate::effects::Rounded<CropRenderElement<E>>>,
+{
+    // Pixels of the surface's buffer per physical pixel on screen.
+    let (buf, dst) = (element.src().size, element.geometry(Scale::from(scale)).size);
+    let factor = (buf.w / f64::from(dst.w.max(1)), buf.h / f64::from(dst.h.max(1)));
+    let (src, origin) = (element.src().loc, element.geometry(Scale::from(scale)).loc.to_f64());
+    let cropped = CropRenderElement::from_element(element, scale, clip)?;
+    let Some((shaders, shape, corner, corners)) = shape else { return Some(OutputElement::from(cropped)) };
+    // The geometry relative to this surface's own buffer (a subsurface sits elsewhere).
+    let geo_px = [
+        (src.x + (shape.loc.x - origin.x) * factor.0) as f32,
+        (src.y + (shape.loc.y - origin.y) * factor.1) as f32,
+        (shape.size.w * factor.0) as f32,
+        (shape.size.h * factor.1) as f32,
+    ];
+    let radius = (corner * factor.0) as f32;
+    let rounded = crate::effects::Rounded::new(cropped, shaders.tex.clone(), (buf.w as f32, buf.h as f32), geo_px, radius, corners);
+    Some(OutputElement::from(rounded.with_opaque_shape(shape, corner)))
+}
 
 /// A window kept out of captures, as just drawn on an output: its elements, the area they cover (with
 /// popups and menus), and the id of the black area that stands in for it.
@@ -53,8 +82,10 @@ render_elements! {
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
     /// A managed window, cut off at the edge of its own output.
     Window=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
-    /// A window shrunk into a workspace thumbnail of the overview.
-    Thumbnail=CropRenderElement<smithay::backend::renderer::element::utils::RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
+    /// A new managed window with rounded corners while it grows in.
+    GrowingRounded=crate::effects::Rounded<CropRenderElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>>,
+    /// A window shrunk into a workspace thumbnail of the overview, or a new one with square corners while it grows in.
+    Thumbnail=CropRenderElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
     /// A picture of the built-in shell (bar, power menu, notices); captures show it.
     Shell=smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement<GlesRenderer>,
     /// A leaning tile of the wallpaper picker, cut off at the sides of its carousel.
@@ -76,7 +107,8 @@ impl OutputElement {
             Self::Rounded(_) => "rounded window",
             Self::Surface(_) => "surface",
             Self::Window(_) => "window",
-            Self::Thumbnail(_) => "overview thumbnail",
+            Self::GrowingRounded(_) => "growing rounded window",
+            Self::Thumbnail(_) => "shrunk window",
             Self::Shell(_) => "shell",
             Self::Tile(_) => "wallpaper picker tile",
             _ => "element",
@@ -88,6 +120,7 @@ impl State {
     /// The elements to draw on `output`, front to back. Notes which of them captures must not show.
     pub fn output_elements(&mut self, renderer: &mut GlesRenderer, output: &Output) -> Vec<OutputElement> {
         self.overview_tick();
+        self.open_windows();
         let mut blanks = Vec::new();
         let elements = self.draw_output(renderer, output, &mut blanks);
         if let Some(entry) = self.outputs.iter_mut().find(|e| &e.output == output) {
@@ -215,6 +248,9 @@ impl State {
         let scale = output.current_scale().fractional_scale();
         let visible_area = Rectangle::<i32, Physical>::from_size(geo.size.to_physical_precise_round(scale));
         let layer_elements = |renderer: &mut GlesRenderer, layers: &[Layer]| layer_elements(renderer, output, layers);
+        let timings = crate::desktop::Timings::of(&self.config.effects);
+        let corner_radius = f64::from(self.config.effects.corner_radius) * scale;
+        let corners = crate::effects::Corners::of(self.config.appearance.style);
 
         // With the overview the `Overlay` layer is drawn in front of it (see `draw_output`).
         let mut elements = if with_windows { layer_elements(renderer, &[Layer::Overlay]) } else { Vec::new() };
@@ -233,11 +269,16 @@ impl State {
                 continue;
             }
             let Some(location) = self.space.element_location(window) else { continue };
-            let anim_ms = self.config.effects.animation_ms;
-            let slide = managed.map_or((0, 0).into(), |m| m.slide_offset(anim_ms));
-            let render_location = (location + slide - window.geometry().loc - geo.loc).to_physical_precise_round(scale);
+            // Where its frame is drawn now: an animated window's content is off its place, and smaller while it grows.
+            let drawn = managed.and_then(|m| Some((m.frame?.0, m.drawn_frame(timings)?)));
+            let location = drawn.map_or(location, |(_, (frame, b))| (frame.x + b, frame.y + b).into());
+            let size = drawn.map_or((1.0, 1.0), |(place, (frame, b))| {
+                let part = |drawn: i32, full: i32| f64::from((drawn - 2 * b).max(1)) / f64::from((full - 2 * b).max(1));
+                (part(frame.width, place.width), part(frame.height, place.height))
+            });
+            let render_location = (location - window.geometry().loc - geo.loc).to_physical_precise_round(scale);
             // Opacity: the window's rule, dimmed further while it has no focus. Not in fullscreen.
-            let alpha = managed.map_or(1.0, |m| self.window_opacity(m) * m.fade(anim_ms));
+            let alpha = managed.map_or(1.0, |m| self.window_opacity(m) * m.fade(timings));
             let surfaces = AsRenderElements::<GlesRenderer>::render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
                 window,
                 renderer,
@@ -270,42 +311,20 @@ impl State {
                 }
                 let geometry = window.geometry();
                 // The window geometry in output pixels: where the shader keeps the surfaces' pixels.
-                let shape = Rectangle::new(
-                    render_location.to_f64() + geometry.loc.to_f64().to_physical(scale),
-                    geometry.size.to_f64().to_physical(scale),
-                );
+                let corner = render_location.to_f64() + geometry.loc.to_f64().to_physical(scale);
+                let full = geometry.size.to_f64().to_physical(scale);
                 for element in surfaces {
                     let shader = self.effect_shaders.as_ref().filter(|_| rounded && tree.contains(element.id()));
-                    // Pixels of the surface's buffer per physical pixel on screen.
-                    let (buf, dst) = (element.src().size, element.geometry(Scale::from(scale)).size);
-                    let factor = (buf.w / f64::from(dst.w.max(1)), buf.h / f64::from(dst.h.max(1)));
-                    let (src, origin) = (element.src().loc, element.geometry(Scale::from(scale)).loc.to_f64());
-                    let Some(cropped) = CropRenderElement::from_element(element, scale, visible_area) else { continue };
-                    match shader {
-                        Some(shader) => {
-                            // The geometry relative to this surface's own buffer (a subsurface sits elsewhere).
-                            let geo_px = [
-                                (src.x + (shape.loc.x - origin.x) * factor.0) as f32,
-                                (src.y + (shape.loc.y - origin.y) * factor.1) as f32,
-                                (shape.size.w * factor.0) as f32,
-                                (shape.size.h * factor.1) as f32,
-                            ];
-                            let radius = (f64::from(self.config.effects.corner_radius) * scale * factor.0) as f32;
-                            let corner = f64::from(self.config.effects.corner_radius) * scale;
-                            let corners = crate::effects::Corners::of(self.config.appearance.style);
-                            bucket.push(OutputElement::from(
-                                crate::effects::Rounded::new(
-                                    cropped,
-                                    shader.tex.clone(),
-                                    (buf.w as f32, buf.h as f32),
-                                    geo_px,
-                                    radius,
-                                    corners,
-                                )
-                                .with_opaque_shape(shape, corner),
-                            ));
-                        }
-                        None => bucket.push(OutputElement::from(cropped)),
+                    if size == (1.0, 1.0) {
+                        let shape = shader.map(|shader| (shader, Rectangle::new(corner, full), corner_radius, corners));
+                        bucket.extend(window_element(element, shape, visible_area, scale));
+                    } else {
+                        // Laid out at full size and then shrunk about its top left corner, which is in place already.
+                        let origin = corner.to_i32_round();
+                        let element = RescaleRenderElement::from_element(element, origin, size);
+                        let shrunk = Rectangle::new(origin.to_f64(), full.upscale(size));
+                        let shape = shader.map(|shader| (shader, shrunk, corner_radius, corners));
+                        bucket.extend(window_element(element, shape, visible_area, scale));
                     }
                 }
             } else {

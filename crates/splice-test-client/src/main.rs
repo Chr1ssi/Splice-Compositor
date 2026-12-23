@@ -1,5 +1,6 @@
-//! Usage: `splice-test-client simple <seconds>` (a window that fills the size it is given with a color that
-//! changes all the time; stands in for `weston-simple-shm`, which nixpkgs does not ship),
+//! Usage: `splice-test-client simple <seconds> [<milliseconds>]` (a window that fills the size it is given with a
+//! color that changes all the time; stands in for `weston-simple-shm`, which nixpkgs does not ship; with
+//! `milliseconds` it takes that long to draw its first picture, like a program that starts slowly),
 //! `splice-test-client inhibit <seconds>` (a window that inhibits compositor shortcuts),
 //! `splice-test-client idle-inhibit <seconds>` (a window that keeps the session from going idle),
 //! `splice-test-client frames <seconds> [fullscreen] [game|video]` (a window that draws on every frame callback and prints
@@ -338,6 +339,7 @@ fn simple_window(
     shm: &WlShm,
     wm_base: &XdgWmBase,
     seconds: u64,
+    slow: Duration,
 ) {
     let qh = queue.handle();
     app.configured = vec![false];
@@ -349,6 +351,7 @@ fn simple_window(
     while !app.configured[0] {
         queue.blocking_dispatch(app).unwrap();
     }
+    std::thread::sleep(slow);
     let file = std::fs::File::options()
         .read(true)
         .write(true)
@@ -797,7 +800,8 @@ fn main() {
     let wm_base: XdgWmBase = globals.bind(&qh, 1..=1, ()).unwrap();
 
     if mode == "simple" {
-        simple_window(&mut app, &mut queue, &compositor, &shm, &wm_base, seconds);
+        let slow = std::env::args().nth(3).and_then(|a| a.parse().ok()).unwrap_or(0);
+        simple_window(&mut app, &mut queue, &compositor, &shm, &wm_base, seconds, Duration::from_millis(slow));
         return;
     }
 

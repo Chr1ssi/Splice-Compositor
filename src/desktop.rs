@@ -4,7 +4,7 @@ use smithay::{
         solid::{SolidColorBuffer, SolidColorRenderElement},
         utils::CropRenderElement,
     },
-    backend::renderer::{element::Kind, gles::element::PixelShaderElement},
+    backend::renderer::{element::Kind, gles::element::PixelShaderElement, utils::with_renderer_surface_state},
     desktop::Window,
     output::Output,
     reexports::{
@@ -20,6 +20,8 @@ use smithay::{
     },
     xwayland::{X11Surface, xwm::WmWindowType},
 };
+use std::time::Instant;
+
 use splice_layout::{Appearance, Desk, DragKind, Edges, GAMING, Placement, Rect, WindowInfo, Workspace, arrange, place_floating};
 
 use crate::State;
@@ -64,13 +66,14 @@ pub struct Managed {
     pub minimized: bool,
     /// Border color for the current focus state.
     pub border_color: [f32; 4],
-    /// The rounded border ring and what it was built for (frame, radius, width, color).
-    /// Sliding to a new place: where it comes from, relative to its place, and since when.
-    pub slide: Option<(Point<i32, Logical>, std::time::Instant)>,
-    /// When the window (re)appeared, for fading in.
-    pub shown: Option<std::time::Instant>,
+    /// On its way to a new place.
+    pub slide: Option<Slide>,
+    /// How it came onto the screen last.
+    pub appearing: Option<Appearing>,
+    /// The monitor it was last placed on (`None`: never placed yet).
     pub last_monitor: Option<usize>,
     pub shadow: Option<(smithay::backend::renderer::gles::element::PixelShaderElement, ShadowKey)>,
+    /// The rounded border ring and what it was built for (frame, radius, width, color).
     pub ring: Option<(smithay::backend::renderer::gles::element::PixelShaderElement, RingKey)>,
     /// Floating state to restore when leaving the scratchpad.
     pub scratchpad_floating: Option<bool>,
@@ -85,6 +88,13 @@ pub struct Managed {
     borders: [SolidColorBuffer; 4],
 }
 
+/// `rect` at `size` (up to 1) of its width and height around its middle, on whole pixels.
+fn shrunk(rect: Rect, size: f64) -> Rect {
+    let inset = |length: i32| (f64::from(length) * (1.0 - size) / 2.0).round() as i32;
+    let (dx, dy) = (inset(rect.width), inset(rect.height));
+    Rect { x: rect.x + dx, y: rect.y + dy, width: rect.width - 2 * dx, height: rect.height - 2 * dy }
+}
+
 impl Managed {
     /// What window rules select it by.
     pub fn subject(&self) -> splice_config::Subject<'_> {
@@ -96,30 +106,126 @@ pub(crate) fn ease_out(t: f64) -> f64 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
-impl Managed {
-    /// How far the window is still from its place (logical pixels), `ms` being the animation length.
-    pub fn slide_offset(&self, ms: u32) -> Point<i32, Logical> {
-        match self.slide {
-            Some((from, start)) if ms > 0 => {
-                let left = 1.0 - ease_out(start.elapsed().as_secs_f64() * 1000.0 / f64::from(ms));
-                ((f64::from(from.x) * left).round() as i32, (f64::from(from.y) * left).round() as i32).into()
-            }
-            _ => (0, 0).into(),
+/// How long the windows' animations take, in milliseconds; 0 for none.
+#[derive(Clone, Copy)]
+pub struct Timings {
+    /// Fading in when shown again (its workspace, the scratchpad).
+    show: u32,
+    /// Growing and fading in when new.
+    open: u32,
+    /// Springing to a new place.
+    slide: u32,
+}
+
+impl Timings {
+    pub fn of(effects: &splice_config::EffectsConfig) -> Self {
+        match effects.animation_ms {
+            0 => Self { show: 0, open: 0, slide: 0 },
+            show => Self { show, open: effects.animation_open_ms, slide: effects.animation_move_ms },
         }
+    }
+}
+
+/// How far an animation of `ms` that began at `since` is, from 0 to 1.
+fn progress(since: Instant, ms: u32) -> f64 {
+    if ms == 0 { 1.0 } else { (since.elapsed().as_secs_f64() * 1000.0 / f64::from(ms)).min(1.0) }
+}
+
+/// The spring that pulls a window to its place, over a time from 0 to 1: how fast it comes to rest and how fast it
+/// swings. It runs about 4 % past the place and at the end is within a pixel of it, however wide the monitor.
+const SPRING_DECAY: f64 = 8.5;
+const SPRING_SWING: f64 = 8.3;
+
+/// Where a spring let go at `offset` from its rest with `velocity` is at `t`, and how fast it moves then.
+fn spring(offset: f64, velocity: f64, t: f64) -> (f64, f64) {
+    if t >= 1.0 {
+        return (0.0, 0.0);
+    }
+    let (a, w) = (SPRING_DECAY, SPRING_SWING);
+    let swing = (velocity + a * offset) / w;
+    let (sin, cos) = (w * t).sin_cos();
+    let decay = (-a * t).exp();
+    (decay * (offset * cos + swing * sin), decay * (velocity * cos - (a * swing + w * offset) * sin))
+}
+
+/// A window on its way to a new place.
+#[derive(Clone, Copy)]
+pub struct Slide {
+    /// Where it was let go, relative to its place (logical pixels), and how fast it moved (per slide length).
+    offset: (f64, f64),
+    velocity: (f64, f64),
+    since: Instant,
+}
+
+impl Slide {
+    /// Offset and velocity now.
+    fn now(&self, ms: u32) -> ((f64, f64), (f64, f64)) {
+        let t = progress(self.since, ms);
+        let (x, vx) = spring(self.offset.0, self.velocity.0, t);
+        let (y, vy) = spring(self.offset.1, self.velocity.1, t);
+        ((x, y), (vx, vy))
+    }
+}
+
+/// How a window comes onto the screen.
+#[derive(Clone, Copy)]
+pub enum Appearing {
+    /// New, and its client has not drawn anything yet: nothing shows, or the animation would be over (around an
+    /// empty frame) before a slow client's first picture.
+    Waiting,
+    /// New: it grows and fades in.
+    Opening(Instant),
+    /// Shown again: it fades in.
+    Returning(Instant),
+}
+
+/// The size a new window starts growing from.
+const OPEN_FROM: f64 = 0.9;
+
+impl Managed {
+    /// How far the window is still from its place (logical pixels).
+    fn slide_offset(&self, timings: Timings) -> Point<i32, Logical> {
+        let ((x, y), _) = self.slide.map_or_else(Default::default, |slide| slide.now(timings.slide));
+        (x.round() as i32, y.round() as i32).into()
     }
 
     /// Opacity factor while fading in (1.0 when done).
-    pub fn fade(&self, ms: u32) -> f32 {
-        match self.shown {
-            Some(start) if ms > 0 => ease_out(start.elapsed().as_secs_f64() * 1000.0 / f64::from(ms)) as f32,
+    pub fn fade(&self, timings: Timings) -> f32 {
+        match self.appearing {
+            Some(Appearing::Waiting) if timings.open > 0 => 0.0,
+            Some(Appearing::Opening(since)) => ease_out(progress(since, timings.open)) as f32,
+            Some(Appearing::Returning(since)) => ease_out(progress(since, timings.show)) as f32,
             _ => 1.0,
         }
     }
 
+    /// The frame (content plus border) where animations show it now: on its way to its place and, while a new
+    /// window grows, smaller around its middle. Everything drawn for a window goes by this.
+    pub fn drawn_frame(&self, timings: Timings) -> Option<(Rect, i32)> {
+        let (frame, border) = self.frame?;
+        let slide = self.slide_offset(timings);
+        let size = match self.appearing {
+            // An overlay covers its monitor.
+            Some(Appearing::Opening(since)) if !self.overlay => OPEN_FROM + (1.0 - OPEN_FROM) * ease_out(progress(since, timings.open)),
+            _ => 1.0,
+        };
+        Some((shrunk(Rect { x: frame.x + slide.x, y: frame.y + slide.y, ..frame }, size), border))
+    }
+
     /// An animation is running (or finished less than a frame ago and needs one last redraw).
-    pub fn animating(&self, ms: u32) -> bool {
-        let running = |start: std::time::Instant| start.elapsed().as_millis() <= u128::from(ms) + 40;
-        ms > 0 && (self.slide.is_some_and(|(_, s)| running(s)) || self.shown.is_some_and(running))
+    pub fn animating(&self, timings: Timings) -> bool {
+        let running = |since: Instant, ms: u32| ms > 0 && since.elapsed().as_millis() <= u128::from(ms) + 40;
+        self.slide.is_some_and(|slide| running(slide.since, timings.slide))
+            || match self.appearing {
+                Some(Appearing::Opening(since)) => running(since, timings.open),
+                Some(Appearing::Returning(since)) => running(since, timings.show),
+                Some(Appearing::Waiting) | None => false,
+            }
+    }
+
+    /// The client has given the window a picture.
+    fn has_picture(&self) -> bool {
+        self.surface().is_some_and(|surface| with_renderer_surface_state(&surface, |state| state.buffer().is_some()).unwrap_or(false))
     }
 
     /// The window's main surface (an X11 window has none until Xwayland associates one).
@@ -283,7 +389,7 @@ impl State {
             border_color: [0.0; 4],
             ring: None,
             slide: None,
-            shown: None,
+            appearing: None,
             last_monitor: None,
             shadow: None,
             scratchpad_floating: None,
@@ -625,7 +731,7 @@ impl State {
 
     fn apply_layout(&mut self) {
         let scratch_monitor = self.scratchpad_monitor();
-        let anim_ms = self.config.effects.animation_ms;
+        let timings = Timings::of(&self.config.effects);
         let urgent_color = self.config.appearance.urgent_border.0.0;
         let capture_color = self.config.appearance.capture_border.0.0;
         let captured: Vec<WindowId> = self.desktop.windows.iter().filter(|m| self.window_captured(&m.window)).map(|m| m.id).collect();
@@ -672,6 +778,8 @@ impl State {
         let active = d.appearance.active_border.0;
         let inactive = d.appearance.inactive_border.0;
         let focused = d.focused();
+        // While the pointer drags or resizes a window, windows follow it at once: a spring would lag behind it.
+        let dragging = d.drag.is_some();
         // X11 windows are configured with their place on the screen, so only shown ones are.
         for p in &hidden {
             if let Some(toplevel) = d.windows.iter().find(|w| w.id == p.id).and_then(|m| m.window.toplevel()) {
@@ -709,20 +817,27 @@ impl State {
                 },
                 p.border,
             ));
-            // Animations: slide to the new place on the same monitor, fade in when (re)appearing.
+            // Animations: spring to the new place on the same monitor, grow in when new, fade in when shown again.
             let new_place = (p.content.x - p.border, p.content.y - p.border);
-            if anim_ms == 0 || p.fullscreen {
+            if self.config.effects.animation_ms == 0 || p.fullscreen {
                 m.slide = None;
-                m.shown = None;
+                m.appearing = None;
             } else {
                 match old_place {
-                    Some(old) if old != new_place && m.last_monitor == monitor => {
-                        let current = m.slide_offset(anim_ms);
-                        m.slide =
-                            Some(((old.0 - new_place.0 + current.x, old.1 - new_place.1 + current.y).into(), std::time::Instant::now()));
+                    Some(old) if old != new_place && m.last_monitor == monitor && !dragging => {
+                        // From where it is now and as fast as it moves now, so a new place on the way does not jerk it.
+                        let (offset, velocity) = m.slide.map_or_else(Default::default, |slide| slide.now(timings.slide));
+                        m.slide = Some(Slide {
+                            offset: (f64::from(old.0 - new_place.0) + offset.0, f64::from(old.1 - new_place.1) + offset.1),
+                            velocity,
+                            since: Instant::now(),
+                        });
                     }
                     Some(_) => {}
-                    None => m.shown = Some(std::time::Instant::now()),
+                    None if m.last_monitor.is_none() || matches!(m.appearing, Some(Appearing::Waiting)) => {
+                        m.appearing = Some(Appearing::Waiting);
+                    }
+                    None => m.appearing = Some(Appearing::Returning(Instant::now())),
                 }
             }
             m.last_monitor = monitor;
@@ -740,12 +855,6 @@ impl State {
                 inactive
             };
             m.border_color = color;
-            if let Some((frame, b)) = m.frame.filter(|(_, b)| *b > 0) {
-                let strips = [(frame.width, b), (frame.width, b), (b, frame.height - 2 * b), (b, frame.height - 2 * b)];
-                for (buffer, size) in m.borders.iter_mut().zip(strips) {
-                    buffer.update(size, color);
-                }
-            }
         }
     }
 
@@ -843,7 +952,7 @@ impl State {
         let scale = output.current_scale().fractional_scale();
         let Some(this_monitor) = self.outputs.iter().position(|e| &e.output == output) else { return Vec::new() };
         let radius = self.config.effects.corner_radius;
-        let anim_ms = self.config.effects.animation_ms;
+        let timings = Timings::of(&self.config.effects);
         let corners = crate::effects::Corners::of(self.config.appearance.style);
         let rounded = radius > 0 && self.ensure_effect_shaders(renderer);
         let ring_shader = self.effect_shaders.as_ref().map(|s| s.ring.clone());
@@ -856,9 +965,8 @@ impl State {
             if monitor != Some(this_monitor) {
                 continue;
             }
-            let Some((frame, b)) = m.frame.filter(|(_, b)| *b > 0) else { continue };
-            let (slide, fade) = (m.slide_offset(anim_ms), m.fade(anim_ms));
-            let frame = Rect { x: frame.x + slide.x, y: frame.y + slide.y, ..frame };
+            let Some((frame, b)) = m.drawn_frame(timings).filter(|(_, b)| *b > 0) else { continue };
+            let fade = m.fade(timings);
             let visible = frame.x < geo.loc.x + geo.size.w
                 && frame.x + frame.width > geo.loc.x
                 && frame.y < geo.loc.y + geo.size.h
@@ -905,7 +1013,9 @@ impl State {
                 (frame.x, frame.y + b),
                 (frame.x + frame.width - b, frame.y + b),
             ];
-            for (buffer, (x, y)) in m.borders.iter().zip(origins) {
+            let sizes = [(frame.width, b), (frame.width, b), (b, frame.height - 2 * b), (b, frame.height - 2 * b)];
+            for ((buffer, size), (x, y)) in m.borders.iter_mut().zip(sizes).zip(origins) {
+                buffer.update(size, m.border_color);
                 let local = (((x - geo.loc.x) as f64 * scale).round() as i32, ((y - geo.loc.y) as f64 * scale).round() as i32);
                 let element = SolidColorRenderElement::from_buffer(buffer, local, scale, fade, Kind::Unspecified);
                 if let Some(cropped) = CropRenderElement::from_element(element, scale, visible_area) {
@@ -931,7 +1041,7 @@ impl State {
         let Some(geo) = self.space.output_geometry(output) else { return Vec::new() };
         let Some(this_monitor) = self.outputs.iter().position(|e| &e.output == output) else { return Vec::new() };
         let scale = output.current_scale().fractional_scale();
-        let (radius_logical, anim_ms) = (self.config.effects.corner_radius, self.config.effects.animation_ms);
+        let (radius_logical, timings) = (self.config.effects.corner_radius, Timings::of(&self.config.effects));
         let corners = crate::effects::Corners::of(self.config.appearance.style);
         let focused = self.desktop.focused();
         let monitors: Vec<Option<usize>> = self.desktop.windows.iter().map(|m| self.monitor_of_window(m)).collect();
@@ -941,10 +1051,9 @@ impl State {
             if monitor != Some(this_monitor) || m.fullscreen || m.overlay {
                 continue;
             }
-            let Some((frame, b)) = m.frame else { continue };
-            let slide = m.slide_offset(anim_ms);
+            let Some((frame, b)) = m.drawn_frame(timings) else { continue };
             let area = Rectangle::<i32, Logical>::new(
-                (frame.x + slide.x - geo.loc.x - spread_logical, frame.y + slide.y - geo.loc.y - spread_logical).into(),
+                (frame.x - geo.loc.x - spread_logical, frame.y - geo.loc.y - spread_logical).into(),
                 (frame.width + 2 * spread_logical, frame.height + 2 * spread_logical).into(),
             );
             let spread = (f64::from(spread_logical) * scale) as f32;
@@ -962,7 +1071,7 @@ impl State {
                 }
                 crate::effects::Corners::Chamfer => continue,
             };
-            let strength = level * m.fade(anim_ms);
+            let strength = level * m.fade(timings);
             let key = (area, (spread * 64.0) as i32, (radius * 64.0) as i32, [strength, tint[0], tint[1], tint[2]], corners);
             match &mut m.shadow {
                 Some((_, old)) if *old == key => {}
@@ -992,13 +1101,24 @@ impl State {
         elements
     }
 
+    /// New windows whose client has drawn by now start to grow in. Asked for with every frame: a first picture
+    /// redraws the output however it came about (an X11 window's may be there before the window knows its surface).
+    pub fn open_windows(&mut self) {
+        for m in self.desktop.windows.iter_mut().filter(|m| m.frame.is_some()) {
+            if matches!(m.appearing, Some(Appearing::Waiting)) && m.has_picture() {
+                m.appearing = Some(Appearing::Opening(Instant::now()));
+            }
+        }
+    }
+
     /// Something on `output` is still animating: keep redrawing it. Only it: a redraw for nothing would hold back
     /// a game on another monitor.
     pub fn animations_active(&self, output: &Output) -> bool {
         let ms = self.config.effects.animation_ms;
+        let timings = Timings::of(&self.config.effects);
         let monitor = self.outputs.iter().position(|e| &e.output == output);
         ms > 0
-            && (self.desktop.windows.iter().any(|m| m.animating(ms) && monitor.is_some() && self.monitor_of_window(m) == monitor)
+            && (self.desktop.windows.iter().any(|m| m.animating(timings) && monitor.is_some() && self.monitor_of_window(m) == monitor)
                 || self.overview.as_ref().is_some_and(|o| o.animating(ms))
                 || self.wallpaper_fading())
     }
@@ -1325,7 +1445,43 @@ fn is_windows_program(app_id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_windows_program;
+    use super::{Rect, Slide, is_windows_program, shrunk, spring};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_spring_runs_a_little_past_its_place_and_rests_there() {
+        assert_eq!(spring(100.0, 0.0, 0.0), (100.0, 0.0));
+        assert_eq!(spring(100.0, 0.0, 1.0), (0.0, 0.0));
+        let way: Vec<f64> = (0..=1000).map(|i| spring(100.0, 0.0, f64::from(i) / 1000.0).0).collect();
+        let furthest = way.iter().copied().fold(f64::MAX, f64::min);
+        assert!((-5.0..-3.0).contains(&furthest), "{furthest}");
+        // No jump at the end, not even across a wide monitor, and nowhere on the way.
+        assert!(way[999].abs() < 0.02, "{}", way[999]);
+        assert!(way.windows(2).all(|w| (w[0] - w[1]).abs() < 1.0));
+        // The velocity is the way's slope.
+        let (before, after) = (spring(100.0, 30.0, 0.3).0, spring(100.0, 30.0, 0.3001).0);
+        assert!((spring(100.0, 30.0, 0.3).1 - (after - before) / 0.0001).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_new_place_on_the_way_does_not_jerk_the_window() {
+        let since = Instant::now() - Duration::from_millis(80);
+        let first = Slide { offset: (400.0, 0.0), velocity: (0.0, 0.0), since };
+        let (offset, velocity) = first.now(1000);
+        assert!(offset.0 < 400.0 && velocity.0 < 0.0);
+        let second = Slide { offset, velocity, since: Instant::now() };
+        let (next_offset, next_velocity) = second.now(1000);
+        assert!((next_offset.0 - offset.0).abs() < 5.0 && (next_velocity.0 - velocity.0).abs() < 50.0);
+        // Without a duration it is there at once.
+        assert_eq!(first.now(0), ((0.0, 0.0), (0.0, 0.0)));
+    }
+
+    #[test]
+    fn a_growing_window_keeps_its_middle() {
+        let place = Rect { x: 10, y: 20, width: 1001, height: 600 };
+        assert_eq!(shrunk(place, 1.0), place);
+        assert_eq!(shrunk(place, 0.9), Rect { x: 60, y: 50, width: 901, height: 540 });
+    }
 
     #[test]
     fn windows_programs_by_executable_name() {

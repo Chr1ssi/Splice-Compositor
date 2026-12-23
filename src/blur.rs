@@ -219,8 +219,8 @@ impl State {
 
         // Windows that let the backdrop show through.
         let monitors: Vec<Option<usize>> = self.desktop.windows.iter().map(|m| self.monitor_of_window(m)).collect();
-        let anim_ms = self.config.effects.animation_ms;
-        let translucent: Vec<(Rectangle<i32, Logical>, i32)> = self
+        let timings = crate::desktop::Timings::of(&self.config.effects);
+        let translucent: Vec<(Rectangle<i32, Logical>, i32, f32)> = self
             .desktop
             .windows
             .iter()
@@ -228,14 +228,11 @@ impl State {
             .rev()
             .filter(|(m, monitor)| *monitor == Some(this_monitor) && !m.fullscreen && self.window_opacity(m) < 0.99)
             .filter_map(|(m, _)| {
-                let (frame, b) = m.frame?;
-                let slide = m.slide_offset(anim_ms);
+                let (frame, b) = m.drawn_frame(timings)?;
                 Some((
-                    Rectangle::new(
-                        (frame.x + slide.x - geo.loc.x, frame.y + slide.y - geo.loc.y).into(),
-                        (frame.width, frame.height).into(),
-                    ),
+                    Rectangle::new((frame.x - geo.loc.x, frame.y - geo.loc.y).into(), (frame.width, frame.height).into()),
                     b,
+                    m.fade(timings),
                 ))
             })
             .collect();
@@ -278,7 +275,7 @@ impl State {
         let radius_logical = self.config.effects.corner_radius;
         let corners = crate::effects::Corners::of(self.config.appearance.style);
         let mut elements = Vec::new();
-        for (area, border) in translucent {
+        for (area, border, fade) in translucent {
             let phys: Rectangle<i32, Physical> = area.to_f64().to_physical(scale).to_i32_round();
             // The texture shows the output at half size: its "logical" space is output pixels / 2.
             let src = Rectangle::<f64, Logical>::new(
@@ -292,7 +289,7 @@ impl State {
                 cache.targets.result().clone(),
                 1,
                 Transform::Normal,
-                Some(1.0),
+                Some(fade),
                 Some(src),
                 Some(area.size),
                 None,

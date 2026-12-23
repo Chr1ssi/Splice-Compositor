@@ -125,10 +125,26 @@ pub static SETTINGS: &[Setting] = &[
     s(
         "effects.animation_ms",
         "Animationsdauer (ms)",
-        "Fenster gleiten an ihren Platz und blenden ein; 0 = keine Animationen.",
+        "Einblenden beim Workspace-Wechsel und Übersicht; 0 = gar keine Animationen.",
         Effects,
         Int { min: 0, max: 1000 },
         "0",
+    ),
+    s(
+        "effects.animation_open_ms",
+        "Fenster öffnen (ms)",
+        "Neue Fenster wachsen und blenden ein; 0 = sofort da.",
+        Effects,
+        Int { min: 0, max: 1000 },
+        "180",
+    ),
+    s(
+        "effects.animation_move_ms",
+        "Fenster bewegen (ms)",
+        "Fenster federn an ihren neuen Platz; 0 = springen.",
+        Effects,
+        Int { min: 0, max: 1000 },
+        "250",
     ),
     s("effects.shadow", "Schatten", "Ausdehnung in Pixeln; 0 = kein Schatten.", Effects, Int { min: 0, max: 64 }, "0"),
     s(

@@ -53,7 +53,9 @@
 #corner_radius = 12        # abgerundete Fenster und Rahmen, logische Pixel
 #window_opacity = 0.94     # alle Fenster leicht durchsichtig (Videofenster nie, eine Regel mit opacity ersetzt den Wert)
 #inactive_opacity = 0.95   # Fenster ohne Fokus leicht durchsichtig (Videofenster nie)
-#animation_ms = 160        # Fenster gleiten an ihren Platz und blenden ein (0 = aus)
+#animation_ms = 160        # Einblenden beim Workspace-Wechsel, Übersicht (0 = alle Animationen aus)
+#animation_open_ms = 180   # neue Fenster wachsen und blenden ein (0 = sofort da)
+#animation_move_ms = 250   # Fenster federn an ihren neuen Platz (0 = springen)
 #shadow = 24               # weicher Schatten, Ausdehnung in logischen Pixeln
 #blur = 6                  # unscharfes Wallpaper hinter durchsichtigen Fenstern (1-16, 0 = aus)
 # Transparenz pro Programm: in einer Regel, z. B.

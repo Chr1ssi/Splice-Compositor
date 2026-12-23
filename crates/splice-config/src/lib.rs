@@ -693,6 +693,8 @@ mod tests {
             "[effects]\ninactive_opacity = 0",
             "[effects]\nwindow_opacity = 0",
             "[effects]\nanimation_ms = 5000",
+            "[effects]\nanimation_open_ms = 5000",
+            "[effects]\nanimation_move_ms = 5000",
             "[effects]\nshadow = 100",
             "[effects]\nblur = 17",
             "[wallpaper_effects]\nglitch = 1.5",
