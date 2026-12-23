@@ -9,10 +9,11 @@ für Spiele: Direct Scanout und Latenz bleiben unberührt. Einstellungen in `con
 corner_radius = 12       # abgerundete Fenster und Rahmen (logische Pixel, 0-64)
 window_opacity = 0.94    # alle Fenster leicht durchsichtig (nie Videofenster)
 inactive_opacity = 0.95  # Fenster ohne Fokus (nie Videofenster)
-animation_ms = 160       # Einblenden beim Workspace-Wechsel, Übersicht (0 = alle Animationen aus)
+animation_ms = 160       # Übersicht, Einblenden ohne Gleiten (0 = alle Animationen aus)
 animation_open_ms = 180  # neue Fenster wachsen und blenden ein (0 = sofort da)
 animation_close_ms = 150 # geschlossene Fenster schrumpfen und blenden aus (0 = sofort weg)
 animation_move_ms = 250  # Fenster federn an ihren neuen Platz (0 = springen)
+animation_workspace_ms = 250 # Workspaces gleiten seitlich (0 = Fenster blenden stattdessen ein)
 shadow = 24              # weicher Schatten
 blur = 6                 # unscharfes Wallpaper hinter durchsichtigen Fenstern (1-16)
 
@@ -34,15 +35,21 @@ opacity = 0.92
   Wallpapers (samt Layern unter den Fenstern), nicht der Fenster dahinter. Die Kopie wird nur neu
   berechnet, wenn sich das Wallpaper ändert. Ein Fenster ist durchsichtig, wenn seine Deckkraft
   (`window_opacity`, Regel, `inactive_opacity` ohne Fokus) unter 1 liegt und es kein Video ist.
-- **Fensteranimationen**: `animation_ms` = 0 schaltet alle ab, auch die drei anderen. Ein neues Fenster wächst mit
-  Rahmen, Schatten und Blur von 90 % auf seine Größe und blendet dabei ein (`animation_open_ms`). Es beginnt damit,
-  sobald das Programm zum ersten Mal gezeichnet hat; bis dahin ist nichts zu sehen, auch kein leerer Rahmen. Auf einem
-  wieder gezeigten Workspace blenden Fenster nur ein (`animation_ms`). An einen neuen Platz auf demselben Monitor federt
-  ein Fenster und schießt dabei etwa 4 % über das Ziel hinaus (`animation_move_ms`); ein neues Ziel unterwegs übernimmt
-  seinen Schwung. Beim Ziehen mit der Maus folgen die Fenster dem Zeiger ohne Feder, auf einen anderen Monitor springen sie.
-  Ein geschlossenes Fenster schrumpft auf 90 % und blendet aus (`animation_close_ms`), auch wenn sein Programm abstürzt:
-  Splice merkt sich dafür, was es zuletzt gezeichnet hat. Die anderen Kacheln nehmen den Platz sofort ein, es liegt solange davor. Vollbild,
-  Overlays und Fenster mit `block_from_capture` verschwinden sofort, ebenso alles beim Workspace-Wechsel.
+- **Fensteranimationen**: `animation_ms` = 0 schaltet alle ab, auch die anderen. Ein neues Fenster wächst mit Rahmen,
+  Schatten und Blur von 90 % auf seine Größe und blendet dabei ein (`animation_open_ms`). Es beginnt damit, sobald das
+  Programm zum ersten Mal gezeichnet hat; bis dahin ist nichts zu sehen, auch kein leerer Rahmen. An einen neuen Platz
+  auf demselben Monitor federt ein Fenster und schießt dabei etwa 4 % über das Ziel hinaus (`animation_move_ms`); ein
+  neues Ziel unterwegs übernimmt seinen Schwung. Beim Ziehen mit der Maus folgen die Fenster dem Zeiger ohne Feder,
+  auf einen anderen Monitor springen sie. Ein geschlossenes Fenster schrumpft auf 90 % und blendet aus
+  (`animation_close_ms`), auch wenn sein Programm abstürzt: Splice merkt sich dafür, was es zuletzt gezeichnet hat.
+  Die anderen Kacheln nehmen den Platz sofort ein, es liegt solange davor. Vollbild, Overlays und Fenster mit
+  `block_from_capture` verschwinden sofort, ebenso alles beim Workspace-Wechsel.
+- **Workspace-Wechsel**: Der alte Workspace gleitet seitlich hinaus, der neue daneben herein
+  (`animation_workspace_ms`): der mit der höheren Nummer von rechts, der Gaming-Workspace ist der letzte. Vollbildfenster
+  gleiten mit; Leiste, Wallpaper, angeheftete Fenster (`sticky`), Overlays und das Scratchpad bleiben stehen. Schaltet
+  man unterwegs zurück oder weiter, geht es von dort aus, wo die Workspaces gerade sind. Aus der Übersicht heraus
+  gleitet nichts, sie zoomt selbst in den gewählten Workspace. Mit `animation_workspace_ms` = 0 blenden die Fenster nur
+  ein (`animation_ms`).
 - **Wallpaper-Wechsel**: Mit `animation_ms` > 0 blendet ein neues Wallpaper in 600 ms über das alte (ease-out).
 - **Shell**: Mit `animation_ms` > 0 blenden Panels, Launcher, Tray-Menüs und das Ausschaltmenü (samt Abdunkelung)
   in 120 ms ein (ease-out); geschlossen verschwinden sie sofort.

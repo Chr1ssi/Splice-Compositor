@@ -20,6 +20,7 @@ mod monitors;
 mod output_management;
 mod overview;
 mod pacing;
+mod pages;
 mod protocols;
 mod render;
 mod screencopy;

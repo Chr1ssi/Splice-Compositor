@@ -120,6 +120,7 @@ PYTHONPATH=tests python3 tests/output_management_smoke.py  # wlr-randr: Position
 PYTHONPATH=tests python3 tests/image_capture_smoke.py # Fenster-/Monitoraufnahme (crates/splice-capture-test)
 PYTHONPATH=tests python3 tests/effects_smoke.py       # runde Ecken, Transparenz, Schatten, Fade, Blur (braucht swaybg)
 PYTHONPATH=tests python3 tests/window_animations_smoke.py  # Fenster wachsen beim Öffnen, federn beim Bewegen, schrumpfen beim Schließen (braucht xterm)
+PYTHONPATH=tests python3 tests/workspace_slide_smoke.py    # Workspaces gleiten seitlich, sauber getrennt
 PYTHONPATH=tests python3 tests/wallpaper_effects_smoke.py  # Partikel, Wallpaper-Regeln, Commandcenter, Glitches
 PYTHONPATH=tests python3 tests/screenshot_smoke.py    # eingebaute Screenshots
 PYTHONPATH=tests python3 tests/overview_smoke.py      # Workspace-Übersicht

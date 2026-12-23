@@ -44,7 +44,7 @@ def window(comp, slow=0, seconds=3600):
 
 # Long animations, so that several screenshots fall into each; rounded and square windows are drawn differently.
 for radius in (12, 0):
-    comp = Compositor(config=f"[effects]\ncorner_radius = {radius}\nanimation_ms = 600\nanimation_open_ms = 1000\nanimation_move_ms = 1000\n")
+    comp = Compositor(config=f"[effects]\ncorner_radius = {radius}\nanimation_ms = 600\nanimation_open_ms = 1000\nanimation_move_ms = 1000\nanimation_workspace_ms = 0\n")
     bar = Bar(comp.sock)
     first = window(comp, slow=1000)
     # The client has not drawn: no frame around nothing.
@@ -58,7 +58,7 @@ for radius in (12, 0):
     assert all(abs((left - full[0]) - (full[1] - right)) <= 1 for left, right in grown), grown
     assert all(a[0] >= b[0] for a, b in zip(grown, grown[1:])), grown
 
-    # Shown again with its workspace it fades in at its full size.
+    # Shown again with its workspace, which does not slide, it fades in at its full size.
     assert bar.send("new-workspace 1") == "v1 ok"
     assert wait(lambda: extent(comp) is None), "the window stays on another workspace"
     assert bar.send("workspace 1 1") == "v1 ok"

@@ -28,6 +28,7 @@ use splice_layout::{Appearance, Desk, DragKind, Edges, GAMING, Placement, Rect, 
 use crate::{
     State,
     leaving::{Leaving, Picture},
+    pages::{Page, Shown, page_area},
 };
 use smithay::wayland::seat::WaylandFocus;
 
@@ -80,6 +81,9 @@ pub struct Managed {
     pub picture: Option<Picture>,
     /// It is closed, and only kept until it is off the screen (see `Desktop::closing`).
     pub leaving: Option<Leaving>,
+    /// How it moves when its monitor shows another workspace, and how far that is from its place now.
+    pub page: Page,
+    pub page_offset: i32,
     pub shadow: Option<(smithay::backend::renderer::gles::element::PixelShaderElement, ShadowKey)>,
     /// The rounded border ring and what it was built for (frame, radius, width, color).
     pub ring: Option<(smithay::backend::renderer::gles::element::PixelShaderElement, RingKey)>,
@@ -125,19 +129,27 @@ pub struct Timings {
     pub close: u32,
     /// Springing to a new place.
     slide: u32,
+    /// Workspaces sliding out and in.
+    pub workspace: u32,
 }
 
 impl Timings {
     pub fn of(effects: &splice_config::EffectsConfig) -> Self {
         match effects.animation_ms {
-            0 => Self { show: 0, open: 0, close: 0, slide: 0 },
-            show => Self { show, open: effects.animation_open_ms, close: effects.animation_close_ms, slide: effects.animation_move_ms },
+            0 => Self { show: 0, open: 0, close: 0, slide: 0, workspace: 0 },
+            show => Self {
+                show,
+                open: effects.animation_open_ms,
+                close: effects.animation_close_ms,
+                slide: effects.animation_move_ms,
+                workspace: effects.animation_workspace_ms,
+            },
         }
     }
 }
 
 /// How far an animation of `ms` that began at `since` is, from 0 to 1.
-fn progress(since: Instant, ms: u32) -> f64 {
+pub(crate) fn progress(since: Instant, ms: u32) -> f64 {
     if ms == 0 { 1.0 } else { (since.elapsed().as_secs_f64() * 1000.0 / f64::from(ms)).min(1.0) }
 }
 
@@ -224,18 +236,38 @@ impl Managed {
         }
     }
 
+    /// Its frame on the screen, or the one it had while it moves out with its workspace.
+    fn place(&self) -> Option<(Rect, i32)> {
+        match self.page {
+            Page::Departing { frame, .. } => self.frame.or(Some(frame)),
+            _ => self.frame,
+        }
+    }
+
+    /// Whether it is drawn as the window with the focus: it has it, or had it when it went (its marks go with it).
+    pub fn looks_focused(&self, focused: Option<WindowId>) -> bool {
+        focused == Some(self.id)
+            || self.leaving.as_ref().is_some_and(|leaving| leaving.focused)
+            || matches!(self.page, Page::Departing { focused: true, .. })
+    }
+
+    /// The part of its output's `area` it is drawn in.
+    pub fn visible_area(&self, area: Rectangle<i32, Physical>, scale: f64) -> Rectangle<i32, Physical> {
+        page_area(area, self.page_offset, scale)
+    }
+
     /// The frame (content plus border) where animations show it now: on its way to its place and, while a new
     /// window grows or a closed one shrinks, smaller around its middle. Everything drawn for a window goes by this.
     pub fn drawn_frame(&self, timings: Timings) -> Option<(Rect, i32)> {
-        let (frame, border) = self.frame?;
+        let (frame, border) = self.place()?;
         let slide = self.slide_offset(timings);
-        let place = Rect { x: frame.x + slide.x, y: frame.y + slide.y, ..frame };
+        let place = Rect { x: frame.x + slide.x + self.page_offset, y: frame.y + slide.y, ..frame };
         Some((shrunk(place, self.drawn_size(timings)), border))
     }
 
     /// The content's size as drawn now, as a part of its full width and height.
     pub fn content_size(&self, timings: Timings) -> (f64, f64) {
-        let (Some((place, _)), Some((drawn, b))) = (self.frame, self.drawn_frame(timings)) else { return (1.0, 1.0) };
+        let (Some((place, _)), Some((drawn, b))) = (self.place(), self.drawn_frame(timings)) else { return (1.0, 1.0) };
         let part = |drawn: i32, full: i32| f64::from((drawn - 2 * b).max(1)) / f64::from((full - 2 * b).max(1));
         (part(drawn.width, place.width), part(drawn.height, place.height))
     }
@@ -253,7 +285,7 @@ impl Managed {
     }
 
     /// The client has given the window a picture.
-    fn has_picture(&self) -> bool {
+    pub fn has_picture(&self) -> bool {
         self.surface().is_some_and(|surface| with_renderer_surface_state(&surface, |state| state.buffer().is_some()).unwrap_or(false))
     }
 
@@ -303,6 +335,8 @@ pub struct Desktop {
     pub windows: Vec<Managed>,
     /// Closed windows that still shrink and fade out. Only drawing knows them.
     pub closing: Vec<Managed>,
+    /// The workspace each output shows, and its way there.
+    pub shown: Vec<Shown>,
     pub desk: Desk<WindowId>,
     /// The monitor keyboard commands act on; follows the pointer.
     pub focused_monitor: usize,
@@ -321,6 +355,7 @@ impl Desktop {
         Self {
             windows: Vec::new(),
             closing: Vec::new(),
+            shown: Vec::new(),
             desk: Desk::new(workspace_outputs, gaming_output),
             focused_monitor: 0,
             appearance,
@@ -430,6 +465,8 @@ impl State {
             last_monitor: None,
             picture: None,
             leaving: None,
+            page: Page::Still,
+            page_offset: 0,
             shadow: None,
             scratchpad_floating: None,
             placed: false,
@@ -721,7 +758,14 @@ impl State {
         let timings = Timings::of(&self.config.effects);
         m.picture.as_ref()?;
         // Captures leave a window out by its surfaces, not by its picture: one they must not show leaves none.
-        if timings.close == 0 || m.frame.is_none() || m.fullscreen || m.overlay || self.overview.is_some() || self.blocks_capture(m) {
+        if timings.close == 0
+            || m.frame.is_none()
+            || m.fullscreen
+            || m.overlay
+            || self.overview.is_some()
+            || self.blocks_capture(m)
+            || m.page_offset != 0
+        {
             return None;
         }
         let monitor = self.monitor_of_window(m)?;
@@ -855,6 +899,10 @@ impl State {
         }
 
         let visible: Vec<_> = placements.iter().map(|p| p.id).collect();
+        // The overview zooms into the workspace picked in it.
+        let slide = timings.workspace > 0 && self.overview.is_none();
+        let outputs: Vec<Output> = self.outputs.iter().map(|e| e.output.clone()).collect();
+        d.turn_pages(&self.space, &outputs, &visible, slide, timings);
         for m in &mut d.windows {
             if !visible.contains(&m.id) {
                 self.space.unmap_elem(&m.window);
@@ -904,7 +952,11 @@ impl State {
                 },
                 p.border,
             ));
-            // Animations: spring to the new place on the same monitor, grow in when new, fade in when shown again.
+            // Animations: spring to the new place on the same monitor, grow in when new, fade in when shown again (or
+            // move in with the workspace).
+            if matches!(m.page, Page::Departing { .. }) {
+                m.page = Page::Still;
+            }
             let new_place = (p.content.x - p.border, p.content.y - p.border);
             if self.config.effects.animation_ms == 0 || p.fullscreen {
                 m.slide = None;
@@ -922,6 +974,10 @@ impl State {
                         });
                     }
                     Some(_) => {}
+                    None if matches!(m.page, Page::Arriving) => {
+                        m.slide = None;
+                        m.appearing = None;
+                    }
                     None if m.last_monitor.is_none() || matches!(m.appearing, Some(Appearing::Waiting)) => {
                         m.appearing = Some(Appearing::Waiting);
                     }
@@ -1079,7 +1135,7 @@ impl State {
                 let [r, g, bl, a] = m.border_color;
                 let color = [r, g, bl, a * fade];
                 // The brackets mark the focused window alone.
-                let brackets = focused == Some(m.id) || m.leaving.as_ref().is_some_and(|l| l.focused);
+                let brackets = m.looks_focused(focused);
                 let key = (area, (border * 64.0) as i32, (radius * 64.0) as i32, color, corners, brackets);
                 let uniforms = || crate::effects::ring_uniforms(color, border, radius, corners, brackets, scale as f32);
                 match &mut m.ring {
@@ -1095,7 +1151,7 @@ impl State {
                     }
                 }
                 if let Some((element, _)) = &m.ring
-                    && let Some(cropped) = CropRenderElement::from_element(element.clone(), scale, visible_area)
+                    && let Some(cropped) = CropRenderElement::from_element(element.clone(), scale, m.visible_area(visible_area, scale))
                 {
                     elements.push((m.id, OutputElement::from(cropped)));
                 }
@@ -1108,6 +1164,7 @@ impl State {
                 (frame.x + frame.width - b, frame.y + b),
             ];
             let sizes = [(frame.width, b), (frame.width, b), (b, frame.height - 2 * b), (b, frame.height - 2 * b)];
+            let visible_area = m.visible_area(visible_area, scale);
             for ((buffer, size), (x, y)) in m.borders.iter_mut().zip(sizes).zip(origins) {
                 buffer.update(size, m.border_color);
                 let local = (((x - geo.loc.x) as f64 * scale).round() as i32, ((y - geo.loc.y) as f64 * scale).round() as i32);
@@ -1159,7 +1216,7 @@ impl State {
             // The cyberdeck's glow takes the window's border color, around the focused window alone.
             let (tint, level) = match corners {
                 crate::effects::Corners::Round => ([0.0; 3], 0.5),
-                crate::effects::Corners::Chamfer if focused == Some(m.id) || m.leaving.as_ref().is_some_and(|l| l.focused) => {
+                crate::effects::Corners::Chamfer if m.looks_focused(focused) => {
                     let [r, g, bl, _] = m.border_color;
                     ([r, g, bl], 0.6)
                 }
@@ -1187,7 +1244,7 @@ impl State {
                 }
             }
             if let Some((element, _)) = &m.shadow
-                && let Some(cropped) = CropRenderElement::from_element(element.clone(), scale, visible_area)
+                && let Some(cropped) = CropRenderElement::from_element(element.clone(), scale, m.visible_area(visible_area, scale))
             {
                 elements.push(OutputElement::from(cropped));
             }
@@ -1213,6 +1270,7 @@ impl State {
         let monitor = self.outputs.iter().position(|e| &e.output == output);
         ms > 0
             && (self.desktop.drawn().any(|m| m.animating(timings) && monitor.is_some() && self.monitor_of_window(m) == monitor)
+                || self.desktop.turning(output)
                 || self.overview.as_ref().is_some_and(|o| o.animating(ms))
                 || self.wallpaper_fading())
     }

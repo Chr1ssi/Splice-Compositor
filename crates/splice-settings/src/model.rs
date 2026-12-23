@@ -125,7 +125,7 @@ pub static SETTINGS: &[Setting] = &[
     s(
         "effects.animation_ms",
         "Animationsdauer (ms)",
-        "Einblenden beim Workspace-Wechsel und Übersicht; 0 = gar keine Animationen.",
+        "Übersicht und wieder gezeigte Fenster einblenden; 0 = gar keine Animationen.",
         Effects,
         Int { min: 0, max: 1000 },
         "0",
@@ -150,6 +150,14 @@ pub static SETTINGS: &[Setting] = &[
         "effects.animation_move_ms",
         "Fenster bewegen (ms)",
         "Fenster federn an ihren neuen Platz; 0 = springen.",
+        Effects,
+        Int { min: 0, max: 1000 },
+        "250",
+    ),
+    s(
+        "effects.animation_workspace_ms",
+        "Workspace wechseln (ms)",
+        "Workspaces gleiten seitlich hinaus und herein; 0 = Fenster blenden stattdessen ein.",
         Effects,
         Int { min: 0, max: 1000 },
         "250",

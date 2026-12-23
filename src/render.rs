@@ -26,6 +26,7 @@ use crate::{
     cursor::CursorElement,
     desktop::{Managed, WindowId},
     leaving::{Part, Picture, Remnant},
+    pages::Page,
 };
 
 /// A managed window's surface cut off at `clip`. With `shape` its corners are rounded: the shader, the window
@@ -130,6 +131,7 @@ impl State {
     pub fn output_elements(&mut self, renderer: &mut GlesRenderer, output: &Output) -> Vec<OutputElement> {
         self.overview_tick();
         self.open_windows();
+        self.move_pages(output);
         let (mut blanks, mut pictures) = (Vec::new(), Vec::new());
         let elements = self.draw_output(renderer, output, &mut blanks, &mut pictures);
         for (id, picture) in pictures {
@@ -284,10 +286,13 @@ impl State {
         // Closed windows still to be drawn, the frontmost first.
         let mut closing: Vec<&Managed> =
             self.desktop.closing.iter().rev().filter(|m| with_windows && self.monitor_of_window(m) == Some(this_monitor)).collect();
-        for window in self.space.elements().rev().filter(|_| with_windows) {
-            let managed = self.desktop.windows.iter().find(|m| &m.window == window);
+        // Behind the windows on the screen those that move out with their workspace, beside it.
+        let on_screen = self.space.elements().rev().map(|window| (window, self.desktop.windows.iter().find(|m| &m.window == window)));
+        let departing = self.desktop.departing(output).map(|m| (&m.window, Some(m)));
+        for (window, managed) in on_screen.chain(departing).filter(|_| with_windows) {
+            let departs = managed.is_some_and(|m| matches!(m.page, Page::Departing { .. }));
             // Windows of other monitors say nothing about the order on this one.
-            if let Some(next) = managed.filter(|m| self.monitor_of_window(m) == Some(this_monitor)) {
+            if let Some(next) = managed.filter(|m| !departs && self.monitor_of_window(m) == Some(this_monitor)) {
                 let in_front = |m: &mut &Managed| {
                     (!m.floating && !next.floating) || m.leaving.as_ref().is_some_and(|leaving| !leaving.above.contains(&next.id))
                 };
@@ -295,7 +300,7 @@ impl State {
                     self.draw_leaving(m, geo, scale, &mut borders, &mut regular);
                 }
             }
-            if !self.space.element_bbox(window).is_some_and(|bbox| bbox.overlaps(geo)) {
+            if !departs && !self.space.element_bbox(window).is_some_and(|bbox| bbox.overlaps(geo)) {
                 continue;
             }
             let owner = managed.map(|m| self.monitor_of_window(m));
@@ -303,10 +308,10 @@ impl State {
             if owner.is_some_and(|monitor| monitor != Some(this_monitor)) {
                 continue;
             }
-            let Some(location) = self.space.element_location(window) else { continue };
             // Where its frame is drawn now: an animated window's content is off its place, and smaller while it grows.
             let drawn = managed.and_then(|m| m.drawn_frame(timings));
-            let location = drawn.map_or(location, |(frame, b)| (frame.x + b, frame.y + b).into());
+            let location = drawn.map(|(frame, b)| (frame.x + b, frame.y + b).into()).or_else(|| self.space.element_location(window));
+            let Some(location) = location else { continue };
             let size = managed.map_or((1.0, 1.0), |m| m.content_size(timings));
             let render_location = (location - window.geometry().loc - geo.loc).to_physical_precise_round(scale);
             // Opacity: the window's rule, dimmed further while it has no focus. Not in fullscreen.
@@ -347,13 +352,14 @@ impl State {
                 let corner = render_location.to_f64() + geometry.loc.to_f64().to_physical(scale);
                 let full = geometry.size.to_f64().to_physical(scale);
                 // In case it is closed before the next frame. Its client may have taken the content away already.
-                if let Some(m) = managed.filter(|m| timings.close > 0 && alpha > 0.0 && !m.fullscreen && !m.overlay) {
+                if let Some(m) = managed.filter(|m| m.frame.is_some() && timings.close > 0 && alpha > 0.0 && !m.fullscreen && !m.overlay) {
                     let seen = surfaces.iter().filter(|e| tree.contains(e.id()));
                     let parts: Vec<Part> = seen.map(|e| Part::of(e, corner, alpha, scale)).collect();
                     if !parts.is_empty() {
                         pictures.push((m.id, Picture { parts, opacity }));
                     }
                 }
+                let visible_area = managed.map_or(visible_area, |m| m.visible_area(visible_area, scale));
                 for element in surfaces {
                     let shader = self.effect_shaders.as_ref().filter(|_| rounded && tree.contains(element.id()));
                     if size == (1.0, 1.0) {
@@ -429,7 +435,7 @@ impl State {
         }
         let effects = &self.config.effects;
         let base = splice_config::opacity(&self.config.rules, m.subject()).unwrap_or(effects.window_opacity);
-        let focus = if self.desktop.focused() == Some(m.id) { 1.0 } else { effects.inactive_opacity };
+        let focus = if m.looks_focused(self.desktop.focused()) { 1.0 } else { effects.inactive_opacity };
         let opacity = base * focus;
         // Only a window that would be see-through needs the (costlier) video check.
         if opacity < 1.0 && self.is_video(m) { 1.0 } else { opacity }

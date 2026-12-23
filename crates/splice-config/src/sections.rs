@@ -150,8 +150,8 @@ pub struct EffectsConfig {
     pub window_opacity: f32,
     /// Opacity of windows that do not have the focus (1.0 = opaque). Never applied to video.
     pub inactive_opacity: f32,
-    /// Milliseconds windows take to fade in when their workspace is shown (and the overview to open); 0 turns all
-    /// animations off, the ones below as well.
+    /// Milliseconds windows take to fade in when shown again without their workspace sliding in (and the overview to
+    /// open); 0 turns all animations off, the ones below as well.
     pub animation_ms: u32,
     /// Milliseconds a new window takes to grow and fade in; 0 for none. Only with `animation_ms`.
     pub animation_open_ms: u32,
@@ -159,6 +159,9 @@ pub struct EffectsConfig {
     pub animation_close_ms: u32,
     /// Milliseconds a window takes to spring to a new place; 0 for none. Only with `animation_ms`.
     pub animation_move_ms: u32,
+    /// Milliseconds workspaces take to slide out and in; 0: the windows of the new one fade in instead. Only with
+    /// `animation_ms`.
+    pub animation_workspace_ms: u32,
     /// Soft drop shadow around windows, extent in logical pixels; 0 for none.
     pub shadow: i32,
     /// Blur of the wallpaper behind translucent windows, 1 (light) to 16 (strong); 0 for none.
@@ -175,6 +178,7 @@ impl Default for EffectsConfig {
             animation_open_ms: 180,
             animation_close_ms: 150,
             animation_move_ms: 250,
+            animation_workspace_ms: 250,
             shadow: 0,
             blur: 0,
         }
@@ -192,10 +196,10 @@ impl EffectsConfig {
         if !(0.1..=1.0).contains(&self.inactive_opacity) {
             return Err("effects.inactive_opacity must be between 0.1 and 1.0".into());
         }
-        if [self.animation_ms, self.animation_open_ms, self.animation_close_ms, self.animation_move_ms].iter().any(|&ms| ms > 1000) {
-            return Err(
-                "effects.animation_ms, animation_open_ms, animation_close_ms and animation_move_ms must be between 0 and 1000".into()
-            );
+        let durations =
+            [self.animation_ms, self.animation_open_ms, self.animation_close_ms, self.animation_move_ms, self.animation_workspace_ms];
+        if durations.iter().any(|&ms| ms > 1000) {
+            return Err("effects.animation_ms and the other animation_*_ms must be between 0 and 1000".into());
         }
         if self.blur > 16 {
             return Err("effects.blur must be between 0 and 16".into());

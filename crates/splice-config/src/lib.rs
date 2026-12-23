@@ -696,6 +696,7 @@ mod tests {
             "[effects]\nanimation_open_ms = 5000",
             "[effects]\nanimation_close_ms = 5000",
             "[effects]\nanimation_move_ms = 5000",
+            "[effects]\nanimation_workspace_ms = 5000",
             "[effects]\nshadow = 100",
             "[effects]\nblur = 17",
             "[wallpaper_effects]\nglitch = 1.5",

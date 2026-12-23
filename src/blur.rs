@@ -17,7 +17,7 @@ use smithay::{
     utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform},
 };
 
-use crate::{State, effects::Rounded, render::OutputElement};
+use crate::{State, effects::Rounded, pages::page_area, render::OutputElement};
 
 const LEVELS: usize = 3;
 
@@ -220,7 +220,7 @@ impl State {
         // Windows that let the backdrop show through.
         let monitors: Vec<Option<usize>> = self.desktop.drawn().rev().map(|m| self.monitor_of_window(m)).collect();
         let timings = crate::desktop::Timings::of(&self.config.effects);
-        let translucent: Vec<(Rectangle<i32, Logical>, i32, f32)> = self
+        let translucent: Vec<(Rectangle<i32, Logical>, i32, f32, i32)> = self
             .desktop
             .drawn()
             .rev()
@@ -232,6 +232,7 @@ impl State {
                     Rectangle::new((frame.x - geo.loc.x, frame.y - geo.loc.y).into(), (frame.width, frame.height).into()),
                     b,
                     m.fade(timings),
+                    m.page_offset,
                 ))
             })
             .collect();
@@ -274,7 +275,7 @@ impl State {
         let radius_logical = self.config.effects.corner_radius;
         let corners = crate::effects::Corners::of(self.config.appearance.style);
         let mut elements = Vec::new();
-        for (area, border, fade) in translucent {
+        for (area, border, fade, page_offset) in translucent {
             let phys: Rectangle<i32, Physical> = area.to_f64().to_physical(scale).to_i32_round();
             // The texture shows the output at half size: its "logical" space is output pixels / 2.
             let src = Rectangle::<f64, Logical>::new(
@@ -294,7 +295,9 @@ impl State {
                 None,
                 Kind::Unspecified,
             );
-            let Some(cropped) = CropRenderElement::from_element(element, scale, visible_area) else { continue };
+            let Some(cropped) = CropRenderElement::from_element(element, scale, page_area(visible_area, page_offset, scale)) else {
+                continue;
+            };
             let radius =
                 if radius_logical > 0 { f64::from(corners.outer(radius_logical as f32, border as f32)) * scale / 2.0 } else { 0.0 };
             let geo_px = [
