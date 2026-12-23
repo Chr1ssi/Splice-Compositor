@@ -218,14 +218,13 @@ impl State {
         let half: Size<i32, Physical> = ((size.w >> 1).max(1), (size.h >> 1).max(1)).into();
 
         // Windows that let the backdrop show through.
-        let monitors: Vec<Option<usize>> = self.desktop.windows.iter().map(|m| self.monitor_of_window(m)).collect();
+        let monitors: Vec<Option<usize>> = self.desktop.drawn().rev().map(|m| self.monitor_of_window(m)).collect();
         let timings = crate::desktop::Timings::of(&self.config.effects);
         let translucent: Vec<(Rectangle<i32, Logical>, i32, f32)> = self
             .desktop
-            .windows
-            .iter()
-            .zip(monitors)
+            .drawn()
             .rev()
+            .zip(monitors)
             .filter(|(m, monitor)| *monitor == Some(this_monitor) && !m.fullscreen && self.window_opacity(m) < 0.99)
             .filter_map(|(m, _)| {
                 let (frame, b) = m.drawn_frame(timings)?;

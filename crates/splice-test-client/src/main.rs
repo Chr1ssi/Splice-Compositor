@@ -1,6 +1,7 @@
 //! Usage: `splice-test-client simple <seconds> [<milliseconds>]` (a window that fills the size it is given with a
 //! color that changes all the time; stands in for `weston-simple-shm`, which nixpkgs does not ship; with
-//! `milliseconds` it takes that long to draw its first picture, like a program that starts slowly),
+//! `milliseconds` it takes that long to draw its first picture, like a program that starts slowly; after `seconds`
+//! it closes like toolkits do, content first, and stays connected for a while),
 //! `splice-test-client inhibit <seconds>` (a window that inhibits compositor shortcuts),
 //! `splice-test-client idle-inhibit <seconds>` (a window that keeps the session from going idle),
 //! `splice-test-client frames <seconds> [fullscreen] [game|video]` (a window that draws on every frame callback and prints
@@ -391,6 +392,16 @@ fn simple_window(
         pool.destroy();
         frame = frame.wrapping_add(1);
     }
+    // Toolkits take the content away before the window; a frame may be drawn in between.
+    surface.attach(None, 0, 0);
+    surface.commit();
+    let _ = queue.roundtrip(app);
+    std::thread::sleep(Duration::from_millis(30));
+    toplevel.destroy();
+    xdg.destroy();
+    surface.destroy();
+    let _ = queue.roundtrip(app);
+    std::thread::sleep(Duration::from_secs(3));
 }
 
 /// Make `file` at least `length` bytes long, never shorter: the compositor may still read the buffer of the

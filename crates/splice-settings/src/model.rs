@@ -139,6 +139,14 @@ pub static SETTINGS: &[Setting] = &[
         "180",
     ),
     s(
+        "effects.animation_close_ms",
+        "Fenster schließen (ms)",
+        "Geschlossene Fenster schrumpfen und blenden aus; 0 = sofort weg.",
+        Effects,
+        Int { min: 0, max: 1000 },
+        "150",
+    ),
+    s(
         "effects.animation_move_ms",
         "Fenster bewegen (ms)",
         "Fenster federn an ihren neuen Platz; 0 = springen.",

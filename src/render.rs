@@ -12,7 +12,7 @@ use smithay::{
     },
     desktop::layer_map_for_output,
     output::Output,
-    utils::{Physical, Rectangle, Scale},
+    utils::{Logical, Physical, Rectangle, Scale},
     wayland::shell::wlr_layer::Layer,
 };
 
@@ -21,7 +21,12 @@ use smithay::wayland::{
     seat::WaylandFocus,
 };
 
-use crate::{State, cursor::CursorElement, desktop::Managed};
+use crate::{
+    State,
+    cursor::CursorElement,
+    desktop::{Managed, WindowId},
+    leaving::{Part, Picture, Remnant},
+};
 
 /// A managed window's surface cut off at `clip`. With `shape` its corners are rounded: the shader, the window
 /// geometry as it is drawn (output pixels), the corners' size in output pixels and their cut.
@@ -86,6 +91,9 @@ render_elements! {
     GrowingRounded=crate::effects::Rounded<CropRenderElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>>,
     /// A window shrunk into a workspace thumbnail of the overview, or a new one with square corners while it grows in.
     Thumbnail=CropRenderElement<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
+    /// A closed window that shrinks and fades out.
+    Remnant=CropRenderElement<Remnant>,
+    RoundedRemnant=crate::effects::Rounded<CropRenderElement<Remnant>>,
     /// A picture of the built-in shell (bar, power menu, notices); captures show it.
     Shell=smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement<GlesRenderer>,
     /// A leaning tile of the wallpaper picker, cut off at the sides of its carousel.
@@ -109,6 +117,7 @@ impl OutputElement {
             Self::Window(_) => "window",
             Self::GrowingRounded(_) => "growing rounded window",
             Self::Thumbnail(_) => "shrunk window",
+            Self::Remnant(_) | Self::RoundedRemnant(_) => "closed window",
             Self::Shell(_) => "shell",
             Self::Tile(_) => "wallpaper picker tile",
             _ => "element",
@@ -121,8 +130,13 @@ impl State {
     pub fn output_elements(&mut self, renderer: &mut GlesRenderer, output: &Output) -> Vec<OutputElement> {
         self.overview_tick();
         self.open_windows();
-        let mut blanks = Vec::new();
-        let elements = self.draw_output(renderer, output, &mut blanks);
+        let (mut blanks, mut pictures) = (Vec::new(), Vec::new());
+        let elements = self.draw_output(renderer, output, &mut blanks, &mut pictures);
+        for (id, picture) in pictures {
+            if let Some(m) = self.desktop.get_mut(id) {
+                m.picture = Some(picture);
+            }
+        }
         if let Some(entry) = self.outputs.iter_mut().find(|e| &e.output == output) {
             entry.capture_blanks = blanks;
         }
@@ -185,7 +199,13 @@ impl State {
         view
     }
 
-    fn draw_output(&mut self, renderer: &mut GlesRenderer, output: &Output, blanks: &mut Vec<Blank>) -> Vec<OutputElement> {
+    fn draw_output(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        output: &Output,
+        blanks: &mut Vec<Blank>,
+        pictures: &mut Vec<(WindowId, Picture)>,
+    ) -> Vec<OutputElement> {
         let mut elements: Vec<OutputElement> = self.cursor_elements(renderer, output).into_iter().map(OutputElement::from).collect();
         elements.extend(self.magnifier_elements(output).into_iter().map(OutputElement::from));
         elements.extend(self.overlay_elements(output).into_iter().map(OutputElement::from));
@@ -212,14 +232,14 @@ impl State {
             elements.extend(self.shell_notice_elements(renderer, output));
             elements.extend(overview);
             let markers = self.edge_marker_elements(output);
-            elements.extend(self.scene_elements(renderer, output, false, Vec::new(), markers, Vec::new(), blanks));
+            elements.extend(self.scene_elements(renderer, output, false, Vec::new(), markers, Vec::new(), blanks, pictures));
             return elements;
         }
         let markers = self.edge_marker_elements(output);
         let borders = self.border_elements(renderer, output);
         let mut shadows = self.blur_elements(renderer, output);
         shadows.extend(self.shadow_elements(renderer, output));
-        elements.extend(self.scene_elements(renderer, output, true, shadows, markers, borders, blanks));
+        elements.extend(self.scene_elements(renderer, output, true, shadows, markers, borders, blanks, pictures));
         elements
     }
 
@@ -232,6 +252,8 @@ impl State {
     /// fullscreen windows, `Top` layer, the shell's bar, the edge `markers`, the other windows each behind its
     /// own border (so a dialog in front covers the border of the window behind it), `behind` (shadows,
     /// blur), `Bottom` and `Background` layers, the wallpaper. (The power menu is in front of all of it.)
+    /// A closed window stays behind the windows it was behind, and a tile in front of the other tiles: they take its
+    /// room at once and would hide it.
     #[allow(clippy::too_many_arguments)]
     fn scene_elements(
         &self,
@@ -240,8 +262,9 @@ impl State {
         with_windows: bool,
         behind: Vec<OutputElement>,
         markers: Vec<OutputElement>,
-        mut borders: Vec<(crate::desktop::WindowId, OutputElement)>,
+        mut borders: Vec<(WindowId, OutputElement)>,
         blanks: &mut Vec<Blank>,
+        pictures: &mut Vec<(WindowId, Picture)>,
     ) -> Vec<OutputElement> {
         let Some(geo) = self.space.output_geometry(output) else { return Vec::new() };
         let Some(this_monitor) = self.outputs.iter().position(|e| &e.output == output) else { return Vec::new() };
@@ -258,11 +281,23 @@ impl State {
             elements.extend(self.shell_notice_elements(renderer, output));
         }
         let (mut unmanaged, mut fullscreen, mut regular) = (Vec::new(), Vec::new(), Vec::new());
+        // Closed windows still to be drawn, the frontmost first.
+        let mut closing: Vec<&Managed> =
+            self.desktop.closing.iter().rev().filter(|m| with_windows && self.monitor_of_window(m) == Some(this_monitor)).collect();
         for window in self.space.elements().rev().filter(|_| with_windows) {
+            let managed = self.desktop.windows.iter().find(|m| &m.window == window);
+            // Windows of other monitors say nothing about the order on this one.
+            if let Some(next) = managed.filter(|m| self.monitor_of_window(m) == Some(this_monitor)) {
+                let in_front = |m: &mut &Managed| {
+                    (!m.floating && !next.floating) || m.leaving.as_ref().is_some_and(|leaving| !leaving.above.contains(&next.id))
+                };
+                for m in closing.extract_if(.., in_front) {
+                    self.draw_leaving(m, geo, scale, &mut borders, &mut regular);
+                }
+            }
             if !self.space.element_bbox(window).is_some_and(|bbox| bbox.overlaps(geo)) {
                 continue;
             }
-            let managed = self.desktop.windows.iter().find(|m| &m.window == window);
             let owner = managed.map(|m| self.monitor_of_window(m));
             // Managed windows belong to one monitor; unmanaged ones (X11 menus) show wherever they are.
             if owner.is_some_and(|monitor| monitor != Some(this_monitor)) {
@@ -270,15 +305,13 @@ impl State {
             }
             let Some(location) = self.space.element_location(window) else { continue };
             // Where its frame is drawn now: an animated window's content is off its place, and smaller while it grows.
-            let drawn = managed.and_then(|m| Some((m.frame?.0, m.drawn_frame(timings)?)));
-            let location = drawn.map_or(location, |(_, (frame, b))| (frame.x + b, frame.y + b).into());
-            let size = drawn.map_or((1.0, 1.0), |(place, (frame, b))| {
-                let part = |drawn: i32, full: i32| f64::from((drawn - 2 * b).max(1)) / f64::from((full - 2 * b).max(1));
-                (part(frame.width, place.width), part(frame.height, place.height))
-            });
+            let drawn = managed.and_then(|m| m.drawn_frame(timings));
+            let location = drawn.map_or(location, |(frame, b)| (frame.x + b, frame.y + b).into());
+            let size = managed.map_or((1.0, 1.0), |m| m.content_size(timings));
             let render_location = (location - window.geometry().loc - geo.loc).to_physical_precise_round(scale);
             // Opacity: the window's rule, dimmed further while it has no focus. Not in fullscreen.
-            let alpha = managed.map_or(1.0, |m| self.window_opacity(m) * m.fade(timings));
+            let opacity = managed.map_or(1.0, |m| self.window_opacity(m));
+            let alpha = opacity * managed.map_or(1.0, |m| m.fade(timings));
             let surfaces = AsRenderElements::<GlesRenderer>::render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
                 window,
                 renderer,
@@ -313,6 +346,14 @@ impl State {
                 // The window geometry in output pixels: where the shader keeps the surfaces' pixels.
                 let corner = render_location.to_f64() + geometry.loc.to_f64().to_physical(scale);
                 let full = geometry.size.to_f64().to_physical(scale);
+                // In case it is closed before the next frame. Its client may have taken the content away already.
+                if let Some(m) = managed.filter(|m| timings.close > 0 && alpha > 0.0 && !m.fullscreen && !m.overlay) {
+                    let seen = surfaces.iter().filter(|e| tree.contains(e.id()));
+                    let parts: Vec<Part> = seen.map(|e| Part::of(e, corner, alpha, scale)).collect();
+                    if !parts.is_empty() {
+                        pictures.push((m.id, Picture { parts, opacity }));
+                    }
+                }
                 for element in surfaces {
                     let shader = self.effect_shaders.as_ref().filter(|_| rounded && tree.contains(element.id()));
                     if size == (1.0, 1.0) {
@@ -334,6 +375,9 @@ impl State {
                 self.note_blank(m, &bucket[start..], scale, blanks);
             }
         }
+        for m in closing {
+            self.draw_leaving(m, geo, scale, &mut borders, &mut regular);
+        }
         elements.extend(unmanaged);
         elements.extend(fullscreen);
         elements.extend(layer_elements(renderer, &[Layer::Top]));
@@ -347,11 +391,41 @@ impl State {
         elements
     }
 
+    /// Add the closed window `m` behind its border to the windows drawn on the output at `geo`.
+    fn draw_leaving(
+        &self,
+        m: &Managed,
+        geo: Rectangle<i32, Logical>,
+        scale: f64,
+        borders: &mut Vec<(WindowId, OutputElement)>,
+        windows: &mut Vec<OutputElement>,
+    ) {
+        windows.extend(borders.extract_if(.., |(id, _)| *id == m.id).map(|(_, border)| border));
+        let timings = crate::desktop::Timings::of(&self.config.effects);
+        let (Some((frame, b)), Some(picture)) = (m.drawn_frame(timings), &m.picture) else { return };
+        let visible_area = Rectangle::<i32, Physical>::from_size(geo.size.to_physical_precise_round(scale));
+        let place = Rectangle::<i32, Logical>::new(
+            (frame.x + b - geo.loc.x, frame.y + b - geo.loc.y).into(),
+            (frame.width - 2 * b, frame.height - 2 * b).into(),
+        );
+        let place = place.to_f64().to_physical(scale);
+        let radius = f64::from(self.config.effects.corner_radius) * scale;
+        let corners = crate::effects::Corners::of(self.config.appearance.style);
+        for part in &picture.parts {
+            let element = part.element(place.loc, m.content_size(timings).into(), picture.opacity * m.fade(timings));
+            let shape = self.effect_shaders.as_ref().filter(|_| radius > 0.0).map(|shaders| (shaders, place, radius, corners));
+            windows.extend(window_element(element, shape, visible_area, scale));
+        }
+    }
+
     /// Opacity of a window from its rule (or the default) and focus (1.0 in fullscreen, for overlays and
     /// for video).
     pub fn window_opacity(&self, m: &crate::desktop::Managed) -> f32 {
         if m.fullscreen || m.overlay {
             return 1.0;
+        }
+        if m.leaving.is_some() {
+            return m.picture.as_ref().map_or(1.0, |picture| picture.opacity);
         }
         let effects = &self.config.effects;
         let base = splice_config::opacity(&self.config.rules, m.subject()).unwrap_or(effects.window_opacity);

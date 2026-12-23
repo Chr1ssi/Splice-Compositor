@@ -155,6 +155,8 @@ pub struct EffectsConfig {
     pub animation_ms: u32,
     /// Milliseconds a new window takes to grow and fade in; 0 for none. Only with `animation_ms`.
     pub animation_open_ms: u32,
+    /// Milliseconds a closed window takes to shrink and fade out; 0 for none. Only with `animation_ms`.
+    pub animation_close_ms: u32,
     /// Milliseconds a window takes to spring to a new place; 0 for none. Only with `animation_ms`.
     pub animation_move_ms: u32,
     /// Soft drop shadow around windows, extent in logical pixels; 0 for none.
@@ -171,6 +173,7 @@ impl Default for EffectsConfig {
             inactive_opacity: 1.0,
             animation_ms: 0,
             animation_open_ms: 180,
+            animation_close_ms: 150,
             animation_move_ms: 250,
             shadow: 0,
             blur: 0,
@@ -189,8 +192,10 @@ impl EffectsConfig {
         if !(0.1..=1.0).contains(&self.inactive_opacity) {
             return Err("effects.inactive_opacity must be between 0.1 and 1.0".into());
         }
-        if [self.animation_ms, self.animation_open_ms, self.animation_move_ms].iter().any(|&ms| ms > 1000) {
-            return Err("effects.animation_ms, animation_open_ms and animation_move_ms must be between 0 and 1000".into());
+        if [self.animation_ms, self.animation_open_ms, self.animation_close_ms, self.animation_move_ms].iter().any(|&ms| ms > 1000) {
+            return Err(
+                "effects.animation_ms, animation_open_ms, animation_close_ms and animation_move_ms must be between 0 and 1000".into()
+            );
         }
         if self.blur > 16 {
             return Err("effects.blur must be between 0 and 16".into());

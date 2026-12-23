@@ -8,6 +8,7 @@ use smithay::{
     desktop::Window,
     output::Output,
     reexports::{
+        calloop::timer::{TimeoutAction, Timer},
         wayland_protocols::{wp::content_type::v1::server::wp_content_type_v1, xdg::shell::server::xdg_toplevel},
         wayland_server::protocol::wl_surface::WlSurface,
     },
@@ -20,11 +21,14 @@ use smithay::{
     },
     xwayland::{X11Surface, xwm::WmWindowType},
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use splice_layout::{Appearance, Desk, DragKind, Edges, GAMING, Placement, Rect, WindowInfo, Workspace, arrange, place_floating};
 
-use crate::State;
+use crate::{
+    State,
+    leaving::{Leaving, Picture},
+};
 use smithay::wayland::seat::WaylandFocus;
 
 pub type WindowId = u64;
@@ -72,6 +76,10 @@ pub struct Managed {
     pub appearing: Option<Appearing>,
     /// The monitor it was last placed on (`None`: never placed yet).
     pub last_monitor: Option<usize>,
+    /// What was last drawn of it, while it is on the screen and closing it is animated.
+    pub picture: Option<Picture>,
+    /// It is closed, and only kept until it is off the screen (see `Desktop::closing`).
+    pub leaving: Option<Leaving>,
     pub shadow: Option<(smithay::backend::renderer::gles::element::PixelShaderElement, ShadowKey)>,
     /// The rounded border ring and what it was built for (frame, radius, width, color).
     pub ring: Option<(smithay::backend::renderer::gles::element::PixelShaderElement, RingKey)>,
@@ -113,6 +121,8 @@ pub struct Timings {
     show: u32,
     /// Growing and fading in when new.
     open: u32,
+    /// Shrinking and fading out when closed.
+    pub close: u32,
     /// Springing to a new place.
     slide: u32,
 }
@@ -120,8 +130,8 @@ pub struct Timings {
 impl Timings {
     pub fn of(effects: &splice_config::EffectsConfig) -> Self {
         match effects.animation_ms {
-            0 => Self { show: 0, open: 0, slide: 0 },
-            show => Self { show, open: effects.animation_open_ms, slide: effects.animation_move_ms },
+            0 => Self { show: 0, open: 0, close: 0, slide: 0 },
+            show => Self { show, open: effects.animation_open_ms, close: effects.animation_close_ms, slide: effects.animation_move_ms },
         }
     }
 }
@@ -179,7 +189,7 @@ pub enum Appearing {
     Returning(Instant),
 }
 
-/// The size a new window starts growing from.
+/// The size a new window starts growing from, and a closed one shrinks to.
 const OPEN_FROM: f64 = 0.9;
 
 impl Managed {
@@ -189,8 +199,11 @@ impl Managed {
         (x.round() as i32, y.round() as i32).into()
     }
 
-    /// Opacity factor while fading in (1.0 when done).
+    /// Opacity factor while fading in (1.0 when done) or, closed, out.
     pub fn fade(&self, timings: Timings) -> f32 {
+        if let Some(leaving) = &self.leaving {
+            return leaving.fade * (1.0 - ease_out(progress(leaving.since, timings.close))) as f32;
+        }
         match self.appearing {
             Some(Appearing::Waiting) if timings.open > 0 => 0.0,
             Some(Appearing::Opening(since)) => ease_out(progress(since, timings.open)) as f32,
@@ -199,23 +212,39 @@ impl Managed {
         }
     }
 
-    /// The frame (content plus border) where animations show it now: on its way to its place and, while a new
-    /// window grows, smaller around its middle. Everything drawn for a window goes by this.
-    pub fn drawn_frame(&self, timings: Timings) -> Option<(Rect, i32)> {
-        let (frame, border) = self.frame?;
-        let slide = self.slide_offset(timings);
-        let size = match self.appearing {
+    /// The part of its width and height it is drawn at while it grows in or, closed, shrinks.
+    fn drawn_size(&self, timings: Timings) -> f64 {
+        if let Some(leaving) = &self.leaving {
+            return leaving.size * (1.0 - (1.0 - OPEN_FROM) * ease_out(progress(leaving.since, timings.close)));
+        }
+        match self.appearing {
             // An overlay covers its monitor.
             Some(Appearing::Opening(since)) if !self.overlay => OPEN_FROM + (1.0 - OPEN_FROM) * ease_out(progress(since, timings.open)),
             _ => 1.0,
-        };
-        Some((shrunk(Rect { x: frame.x + slide.x, y: frame.y + slide.y, ..frame }, size), border))
+        }
+    }
+
+    /// The frame (content plus border) where animations show it now: on its way to its place and, while a new
+    /// window grows or a closed one shrinks, smaller around its middle. Everything drawn for a window goes by this.
+    pub fn drawn_frame(&self, timings: Timings) -> Option<(Rect, i32)> {
+        let (frame, border) = self.frame?;
+        let slide = self.slide_offset(timings);
+        let place = Rect { x: frame.x + slide.x, y: frame.y + slide.y, ..frame };
+        Some((shrunk(place, self.drawn_size(timings)), border))
+    }
+
+    /// The content's size as drawn now, as a part of its full width and height.
+    pub fn content_size(&self, timings: Timings) -> (f64, f64) {
+        let (Some((place, _)), Some((drawn, b))) = (self.frame, self.drawn_frame(timings)) else { return (1.0, 1.0) };
+        let part = |drawn: i32, full: i32| f64::from((drawn - 2 * b).max(1)) / f64::from((full - 2 * b).max(1));
+        (part(drawn.width, place.width), part(drawn.height, place.height))
     }
 
     /// An animation is running (or finished less than a frame ago and needs one last redraw).
     pub fn animating(&self, timings: Timings) -> bool {
         let running = |since: Instant, ms: u32| ms > 0 && since.elapsed().as_millis() <= u128::from(ms) + 40;
         self.slide.is_some_and(|slide| running(slide.since, timings.slide))
+            || self.leaving.as_ref().is_some_and(|leaving| running(leaving.since, timings.close))
             || match self.appearing {
                 Some(Appearing::Opening(since)) => running(since, timings.open),
                 Some(Appearing::Returning(since)) => running(since, timings.show),
@@ -272,6 +301,8 @@ pub struct Drag {
 
 pub struct Desktop {
     pub windows: Vec<Managed>,
+    /// Closed windows that still shrink and fade out. Only drawing knows them.
+    pub closing: Vec<Managed>,
     pub desk: Desk<WindowId>,
     /// The monitor keyboard commands act on; follows the pointer.
     pub focused_monitor: usize,
@@ -289,6 +320,7 @@ impl Desktop {
     pub fn new(workspace_outputs: Vec<String>, gaming_output: Option<String>, appearance: Appearance) -> Self {
         Self {
             windows: Vec::new(),
+            closing: Vec::new(),
             desk: Desk::new(workspace_outputs, gaming_output),
             focused_monitor: 0,
             appearance,
@@ -298,6 +330,11 @@ impl Desktop {
             focus_scratch: false,
             next_id: 1,
         }
+    }
+
+    /// The windows, and the closed ones still to be seen.
+    pub fn drawn(&self) -> impl DoubleEndedIterator<Item = &Managed> {
+        self.windows.iter().chain(&self.closing)
     }
 
     pub fn by_x11(&self, window_id: u32) -> Option<&Managed> {
@@ -391,6 +428,8 @@ impl State {
             slide: None,
             appearing: None,
             last_monitor: None,
+            picture: None,
+            leaving: None,
             shadow: None,
             scratchpad_floating: None,
             placed: false,
@@ -677,6 +716,47 @@ impl State {
         self.remove_managed(id);
     }
 
+    /// How `m`, about to be removed, leaves the screen; `None`: at once.
+    fn leaving(&self, m: &Managed) -> Option<Leaving> {
+        let timings = Timings::of(&self.config.effects);
+        m.picture.as_ref()?;
+        // Captures leave a window out by its surfaces, not by its picture: one they must not show leaves none.
+        if timings.close == 0 || m.frame.is_none() || m.fullscreen || m.overlay || self.overview.is_some() || self.blocks_capture(m) {
+            return None;
+        }
+        let monitor = self.monitor_of_window(m)?;
+        let above = self.space.elements().rev().take_while(|window| **window != m.window);
+        Some(Leaving {
+            since: Instant::now(),
+            output: self.outputs.get(monitor)?.output.clone(),
+            workspace: self.desktop.desk.monitors.get(monitor)?.workspaces.current().number,
+            focused: self.desktop.focused() == Some(m.id),
+            above: above.filter_map(|window| self.desktop.windows.iter().find(|w| w.window == *window).map(|w| w.id)).collect(),
+            fade: m.fade(timings),
+            size: m.drawn_size(timings),
+        })
+    }
+
+    /// Keep the closed window `m` until it has faded out.
+    fn show_leaving(&mut self, mut m: Managed, leaving: Leaving) {
+        let (id, output) = (m.id, leaving.output.clone());
+        // A timer and not the next frame takes it away: a frame on another monitor could do so before this one has
+        // drawn itself without the window.
+        let over = Duration::from_millis(u64::from(Timings::of(&self.config.effects).close));
+        let timer = self.loop_handle.insert_source(Timer::from_duration(over), move |_, _, state: &mut State| {
+            state.desktop.closing.retain(|m| m.id != id);
+            state.queue_redraw_output(&output);
+            TimeoutAction::Drop
+        });
+        match timer {
+            Ok(_) => {
+                m.leaving = Some(leaving);
+                self.desktop.closing.push(m);
+            }
+            Err(error) => tracing::warn!("cannot animate a closed window: {}", error.error),
+        }
+    }
+
     fn remove_managed(&mut self, id: WindowId) {
         self.remember_floating(id);
         // A dynamic cast of this window shows nothing from now on.
@@ -684,6 +764,7 @@ impl State {
         if shown.is_some_and(|id| self.cast_target == splice_ipc::CastTarget::Window(id)) {
             self.set_cast_target(splice_ipc::CastTarget::Nothing);
         }
+        let leaving = self.desktop.get(id).and_then(|m| self.leaving(m));
         if let Some(managed) = self.desktop.get(id) {
             self.space.unmap_elem(&managed.window);
         }
@@ -697,7 +778,12 @@ impl State {
             handle.send_closed();
             self.foreign_toplevels.remove_toplevel(&handle);
         }
-        self.desktop.windows.retain(|w| w.id != id);
+        if let Some(index) = self.desktop.windows.iter().position(|w| w.id == id) {
+            let closed = self.desktop.windows.remove(index);
+            if let Some(leaving) = leaving {
+                self.show_leaving(closed, leaving);
+            }
+        }
         // Dialogs of a closed window lose their parent but stay where they are.
         for w in &mut self.desktop.windows {
             if w.parent == Some(id) {
@@ -773,6 +859,7 @@ impl State {
             if !visible.contains(&m.id) {
                 self.space.unmap_elem(&m.window);
                 m.frame = None;
+                m.picture = None;
             }
         }
         let active = d.appearance.active_border.0;
@@ -822,6 +909,7 @@ impl State {
             if self.config.effects.animation_ms == 0 || p.fullscreen {
                 m.slide = None;
                 m.appearing = None;
+                m.picture = None;
             } else {
                 match old_place {
                     Some(old) if old != new_place && m.last_monitor == monitor && !dragging => {
@@ -917,8 +1005,14 @@ impl State {
         true
     }
 
-    /// The monitor a window is shown on: the scratchpad's follows the pointer, others their workspace's.
+    /// The monitor a window is shown on: the scratchpad's follows the pointer, others their workspace's. A closed
+    /// one stays where it was while the same workspace is shown there.
     pub fn monitor_of_window(&self, m: &Managed) -> Option<usize> {
+        if let Some(leaving) = &m.leaving {
+            let monitor = self.outputs.iter().position(|e| e.output == leaving.output)?;
+            let shown = self.desktop.desk.monitors.get(monitor)?.workspaces.current().number;
+            return (shown == leaving.workspace).then_some(monitor);
+        }
         if self.desktop.in_scratchpad(m.id) {
             self.desktop.scratchpad_visible.then(|| self.scratchpad_monitor())
         } else {
@@ -957,11 +1051,11 @@ impl State {
         let rounded = radius > 0 && self.ensure_effect_shaders(renderer);
         let ring_shader = self.effect_shaders.as_ref().map(|s| s.ring.clone());
         let focused = self.desktop.focused();
-        let monitors: Vec<Option<usize>> = self.desktop.windows.iter().map(|m| self.monitor_of_window(m)).collect();
+        let monitors: Vec<Option<usize>> = self.desktop.drawn().rev().map(|m| self.monitor_of_window(m)).collect();
         // Nothing may show beyond the edge of the output it belongs to.
         let visible_area = Rectangle::<i32, Physical>::from_size(geo.size.to_physical_precise_round(scale));
         let mut elements = Vec::new();
-        for (m, monitor) in self.desktop.windows.iter_mut().zip(monitors).rev() {
+        for (m, monitor) in self.desktop.windows.iter_mut().chain(&mut self.desktop.closing).rev().zip(monitors) {
             if monitor != Some(this_monitor) {
                 continue;
             }
@@ -985,7 +1079,7 @@ impl State {
                 let [r, g, bl, a] = m.border_color;
                 let color = [r, g, bl, a * fade];
                 // The brackets mark the focused window alone.
-                let brackets = focused == Some(m.id);
+                let brackets = focused == Some(m.id) || m.leaving.as_ref().is_some_and(|l| l.focused);
                 let key = (area, (border * 64.0) as i32, (radius * 64.0) as i32, color, corners, brackets);
                 let uniforms = || crate::effects::ring_uniforms(color, border, radius, corners, brackets, scale as f32);
                 match &mut m.ring {
@@ -1044,10 +1138,10 @@ impl State {
         let (radius_logical, timings) = (self.config.effects.corner_radius, Timings::of(&self.config.effects));
         let corners = crate::effects::Corners::of(self.config.appearance.style);
         let focused = self.desktop.focused();
-        let monitors: Vec<Option<usize>> = self.desktop.windows.iter().map(|m| self.monitor_of_window(m)).collect();
+        let monitors: Vec<Option<usize>> = self.desktop.drawn().rev().map(|m| self.monitor_of_window(m)).collect();
         let visible_area = Rectangle::<i32, Physical>::from_size(geo.size.to_physical_precise_round(scale));
         let mut elements = Vec::new();
-        for (m, monitor) in self.desktop.windows.iter_mut().zip(monitors).rev() {
+        for (m, monitor) in self.desktop.windows.iter_mut().chain(&mut self.desktop.closing).rev().zip(monitors) {
             if monitor != Some(this_monitor) || m.fullscreen || m.overlay {
                 continue;
             }
@@ -1065,7 +1159,7 @@ impl State {
             // The cyberdeck's glow takes the window's border color, around the focused window alone.
             let (tint, level) = match corners {
                 crate::effects::Corners::Round => ([0.0; 3], 0.5),
-                crate::effects::Corners::Chamfer if focused == Some(m.id) => {
+                crate::effects::Corners::Chamfer if focused == Some(m.id) || m.leaving.as_ref().is_some_and(|l| l.focused) => {
                     let [r, g, bl, _] = m.border_color;
                     ([r, g, bl], 0.6)
                 }
@@ -1118,7 +1212,7 @@ impl State {
         let timings = Timings::of(&self.config.effects);
         let monitor = self.outputs.iter().position(|e| &e.output == output);
         ms > 0
-            && (self.desktop.windows.iter().any(|m| m.animating(timings) && monitor.is_some() && self.monitor_of_window(m) == monitor)
+            && (self.desktop.drawn().any(|m| m.animating(timings) && monitor.is_some() && self.monitor_of_window(m) == monitor)
                 || self.overview.as_ref().is_some_and(|o| o.animating(ms))
                 || self.wallpaper_fading())
     }

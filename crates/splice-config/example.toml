@@ -55,6 +55,7 @@
 #inactive_opacity = 0.95   # Fenster ohne Fokus leicht durchsichtig (Videofenster nie)
 #animation_ms = 160        # Einblenden beim Workspace-Wechsel, Übersicht (0 = alle Animationen aus)
 #animation_open_ms = 180   # neue Fenster wachsen und blenden ein (0 = sofort da)
+#animation_close_ms = 150  # geschlossene Fenster schrumpfen und blenden aus (0 = sofort weg)
 #animation_move_ms = 250   # Fenster federn an ihren neuen Platz (0 = springen)
 #shadow = 24               # weicher Schatten, Ausdehnung in logischen Pixeln
 #blur = 6                  # unscharfes Wallpaper hinter durchsichtigen Fenstern (1-16, 0 = aus)

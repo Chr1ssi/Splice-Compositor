@@ -694,6 +694,7 @@ mod tests {
             "[effects]\nwindow_opacity = 0",
             "[effects]\nanimation_ms = 5000",
             "[effects]\nanimation_open_ms = 5000",
+            "[effects]\nanimation_close_ms = 5000",
             "[effects]\nanimation_move_ms = 5000",
             "[effects]\nshadow = 100",
             "[effects]\nblur = 17",

@@ -14,6 +14,7 @@ mod image_capture;
 mod input;
 mod ipc;
 mod layers;
+mod leaving;
 mod logging;
 mod monitors;
 mod output_management;
