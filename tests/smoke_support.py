@@ -9,6 +9,11 @@ DEBUG_BINARY = "./target/debug/splice-compositor"
 # An ordinary animated window (the role weston-simple-shm used to play).
 WINDOW_CLIENT = "./target/debug/splice-test-client simple 3600"
 
+# Nothing a test starts reaches the machine's own services: the nested shell would join the real tray, notifications,
+# Bluetooth and sound, and its power menu the real logind. A test that needs one of them brings its own.
+os.environ.update(DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent", DBUS_SYSTEM_BUS_ADDRESS="unix:path=/nonexistent",
+                  PIPEWIRE_RUNTIME_DIR="/nonexistent")
+
 
 def private_bus(directory):
     """`dbus-daemon` arguments for a session bus at `<directory>/bus` that activates nothing: the
@@ -121,6 +126,13 @@ class Compositor:
             del env[name]
         env.update(extra_env or {})
         env.pop("WAYLAND_DISPLAY", None)
+        # A new wallpaper's colors go to every running nvim (a signal) and kitty: not to the user's.
+        os.makedirs(f"{self.dir}/bin")
+        for name in ("pkill", "kitty"):
+            with open(f"{self.dir}/bin/{name}", "w") as f:
+                f.write("#!/bin/sh\n")
+            os.chmod(f"{self.dir}/bin/{name}", 0o755)
+        env["PATH"] = f"{self.dir}/bin:{env['PATH']}"
         clients = "sleep 1; " + extra_args + "".join(f"{WINDOW_CLIENT} & sleep 0.3; " for _ in range(windows)) + "wait"
         # Start with the X pointer in a corner where no window will be: a pointer left over
         # from an earlier run would otherwise move focus by hovering over a new window.
