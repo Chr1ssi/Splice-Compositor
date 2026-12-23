@@ -52,6 +52,7 @@ latency** (especially for gaming). Primary target is **NixOS**.
 
 ## Code
 
+- Crate and source overview: "Aufbau" in `README.md`.
 - Match the surrounding style. Code and comments are in English, docs (`README.md`,
   `docs/`) are in German. Comments explain *why*, not *what*.
 - Smithay is vendored in `vendor/smithay` with a small patch set (`vendor/README.md`).
@@ -67,7 +68,8 @@ latency** (especially for gaming). Primary target is **NixOS**.
 - Run before every commit, inside `nix develop`: `cargo fmt --all` (`rustfmt.toml`),
   `cargo clippy --workspace --all-targets` (no new warnings), `cargo test --workspace`, and
   `nix build` (which does not run the tests). `nix flake check` runs all four in the sandbox
-  (`nix/checks.nix`); the CI does the same on every push (`.github/workflows/ci.yml`).
+  (`nix/checks.nix`); the CI does the same on pushes to `main` and `hw/**` and on pull requests
+  (`.github/workflows/ci.yml`).
 - Run the nested smoke tests with `nix develop .#smoke -c tests/run-smoke [name ...]`: the
   ones for what you touched, and `globals` when protocols change; the whole suite for larger
   changes. They run against their own Xvfb and never touch the real session. Add or extend a
@@ -76,6 +78,7 @@ latency** (especially for gaming). Primary target is **NixOS**.
 - Anything that needs real hardware (DRM, libinput, VRR, scanout, gamma) cannot
   be verified nested. Say so explicitly instead of claiming it works, and point to
   `docs/hardware-test.md`. Such changes go on their own branch (see Git workflow).
+  Fast loop: `nix develop -c scripts/dev-install`, then the user logs into "splice (Dev)".
 
 ## Git workflow
 
@@ -88,6 +91,6 @@ latency** (especially for gaming). Primary target is **NixOS**.
 - Do not push changes that have not passed the relevant checks; report blockers instead.
 - Small, focused commits with an imperative, descriptive subject line (see `git log`).
 - When this repo changes in a way that affects the NixOS configuration, update and test its
-  `flake.lock` after pushing.
+  `flake.lock` after pushing: `../nixos/scripts/update-splice-chain --push`.
 - Never force-push, rewrite published history, or commit build output (`target/`,
   `result`).
