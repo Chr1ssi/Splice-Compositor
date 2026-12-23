@@ -246,7 +246,8 @@ ziehen, Stummschalten, anderen Ausgang wählen. Die PipeWire-Tests starten WireP
 (`hermetic_wireplumber` in `tests/smoke_support.py`): sonst fände es die echten Geräte des Rechners, und ein Test,
 der die Lautstärke des Standardausgangs setzt, könnte die eines echten Geräts setzen.
 `tests/tray_smoke.py`: nachgebauter Tray-Eintrag (`tests/fake_tray.py`) mit Menü: Symbol in der Bar, Aktivieren,
-zweite Aktivierung, Scrollen, Menü mit Untermenü und verstecktem Eintrag, Klick auf einen Eintrag, Eintrag endet.
+zweite Aktivierung, Scrollen, Menü mit Untermenü und verstecktem Eintrag, Klick auf einen Eintrag, der Eintrag
+bleibt, während andere Programme die Liste lesen, Eintrag endet.
 `tests/media_smoke.py`: nachgebauter Player mit Cover, Medien-Panel mittig, Abspielen/Pause/Weiter und ein
 nicht erlaubtes Zurück.
 `tests/calendar_smoke.py`: Platzhalter für `splice-calendar` und `foot`: die Uhr öffnet das Panel (Termine des Monats

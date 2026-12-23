@@ -191,12 +191,10 @@ fn follow(updates: &mpsc::Sender<Update>, paths: &Paths) -> zbus::Result<()> {
         let ours = own.is_some() && own.as_deref() == connection.unique_name().map(|n| n.as_str());
         let addresses: Vec<String> = if ours {
             // Items whose program ended go, and the hosts hear of it.
-            let gone: Vec<String> = {
-                let mut items = lock(&registered);
-                let gone = items.iter().filter(|a| !has_owner(&bus, split(a).0)).cloned().collect::<Vec<_>>();
-                items.retain(|a| !gone.contains(a));
-                gone
-            };
+            // Not locked during the calls: the watcher's methods wait for the lock on the thread that reads the replies.
+            let mut gone = lock(&registered).clone();
+            gone.retain(|a| has_no_owner(&bus, split(a).0));
+            lock(&registered).retain(|a| !gone.contains(a));
             for address in gone {
                 tracing::debug!("tray item {address} went away");
                 let _ = connection.emit_signal(None::<&str>, WATCHER_PATH, WATCHER, "StatusNotifierItemUnregistered", &(address.as_str(),));
@@ -228,9 +226,10 @@ fn follow(updates: &mpsc::Sender<Update>, paths: &Paths) -> zbus::Result<()> {
     }
 }
 
-/// Whether a program holds the bus name `name` (a malformed name: no).
-fn has_owner(bus: &DBusProxy, name: &str) -> bool {
-    zbus::names::BusName::try_from(name).ok().and_then(|name| bus.name_has_owner(name).ok()).unwrap_or(false)
+/// Whether no program holds the bus name `name` (a malformed name: none does). Without an answer from the bus that is
+/// not known: false, since an item registers only once and would not come back.
+fn has_no_owner(bus: &DBusProxy, name: &str) -> bool {
+    zbus::names::BusName::try_from(name).map_or(true, |name| matches!(bus.name_has_owner(name), Ok(false)))
 }
 
 fn proxy<'a>(connection: &Connection, service: &'a str, path: &'a str, interface: &'a str) -> zbus::Result<Proxy<'a>> {

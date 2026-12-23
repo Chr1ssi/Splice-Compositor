@@ -1,6 +1,7 @@
 """The built-in shell's tray against a stand-in item (tests/fake_tray.py) on a private session bus: the shell is the
 watcher, the item's icon shows in the bar, the buttons activate it, the wheel scrolls it, the right button opens its
-menu (without the hidden entry), a submenu leads in and back out, an entry is clicked, and the icon goes with the item.
+menu (without the hidden entry), a submenu leads in and back out, an entry is clicked, the item stays while other
+programs read the watcher's list, and the icon goes with the item.
 
 Needs dbus-daemon, python3 with dbus and gi, and `cargo build --workspace`. Run from the repository root with $DISPLAY set:
     PYTHONPATH=tests python3 tests/tray_smoke.py
@@ -13,7 +14,7 @@ for tool in ("dbus-daemon", "grim"):
         print(f"SKIP: {tool} is not installed")
         sys.exit(0)
 try:
-    import dbus, gi  # noqa: F401  (the stand-in needs them)
+    import dbus, dbus.bus, dbus.lowlevel, gi  # noqa: F401  (the stand-in needs gi)
 except ImportError:
     print("SKIP: python3 without dbus and gi")
     sys.exit(0)
@@ -103,6 +104,21 @@ try:
     button(MENU[0] + 100, FIRST_ENTRY, 1)
     assert wait(lambda: "Event 1 clicked" in called()), called()
     print("menu and submenu OK")
+
+    # The shell looks after its items on every signal of one; a program that asks for the list meanwhile (another host)
+    # neither waits for that nor costs an item its place.
+    bus = dbus.bus.BusConnection(address)
+    watcher = bus.get_object("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", introspect=False)
+    longest = 0
+    for _ in range(300):
+        bus.send_message(dbus.lowlevel.SignalMessage("/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewIcon"))
+        start = time.monotonic()
+        items = watcher.Get("org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems", dbus_interface="org.freedesktop.DBus.Properties")
+        longest = max(longest, time.monotonic() - start)
+        assert len(items) == 1, f"the item was dropped although its program runs (longest answer {longest:.1f} s)"
+    assert longest < 1.5, f"the watcher took {longest:.1f} s to answer"
+    bus.close()
+    print("item stays while the list is read OK")
 
     # The item ends: its icon goes.
     item.kill()
